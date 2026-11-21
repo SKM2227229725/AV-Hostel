@@ -1,0 +1,243 @@
+import { v2 as cloudinary } from 'cloudinary';
+import { config } from '../config';
+
+export type AssetAccessType = 'public' | 'authenticated';
+export type AssetResourceType = 'image' | 'raw' | 'video' | 'auto';
+
+export interface CloudinaryCredentials {
+  cloudName: string;
+  apiKey: string;
+  apiSecret: string;
+}
+
+export interface UploadSignatureOptions {
+  folder: string;
+  resourceType?: AssetResourceType;
+  accessMode?: AssetAccessType;
+  tags?: string[];
+  publicId?: string;
+  timestamp?: number;
+  transformation?: string;
+  allowedFormats?: string[];
+}
+
+export interface UploadSignatureResult {
+  signature: string;
+  timestamp: number;
+  apiKey: string;
+  cloudName: string;
+  folder: string;
+  resourceType: AssetResourceType;
+  accessMode: AssetAccessType;
+  publicId?: string;
+  tags?: string;
+  transformation?: string;
+  allowedFormats?: string;
+}
+
+export interface ProtectedUrlOptions {
+  resourceType?: AssetResourceType;
+  format?: string;
+  expiresInSeconds?: number;
+}
+
+export interface PublicUrlOptions {
+  resourceType?: AssetResourceType;
+  format?: string;
+  transformation?: Record<string, unknown> | Array<Record<string, unknown>>;
+}
+
+/**
+ * Resolve Cloudinary credentials from config or custom overrides
+ */
+function resolveCredentials(override?: Partial<CloudinaryCredentials>): CloudinaryCredentials {
+  const cloudName = override?.cloudName || config.cloudinaryCloudName;
+  const apiKey = override?.apiKey || config.cloudinaryApiKey;
+  const apiSecret = override?.apiSecret || config.cloudinaryApiSecret;
+
+  if (!cloudName || !apiKey || !apiSecret) {
+    throw new Error(
+      'Cloudinary is not configured. Missing required credentials: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, or CLOUDINARY_API_SECRET.'
+    );
+  }
+
+  return { cloudName, apiKey, apiSecret };
+}
+
+/**
+ * Check if Cloudinary credentials are fully configured on this server
+ */
+export function isCloudinaryConfigured(override?: Partial<CloudinaryCredentials>): boolean {
+  try {
+    resolveCredentials(override);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Configure global Cloudinary instance with resolved credentials
+ */
+function configureCloudinary(credentials: CloudinaryCredentials): void {
+  cloudinary.config({
+    cloud_name: credentials.cloudName,
+    api_key: credentials.apiKey,
+    api_secret: credentials.apiSecret,
+    secure: true,
+  });
+}
+
+/**
+ * Generate server-issued signed parameters for direct client uploads (SRS §7.7 & Appendix B).
+ * Never exposes CLOUDINARY_API_SECRET to the client.
+ */
+export function generateUploadSignature(
+  options: UploadSignatureOptions,
+  credentialsOverride?: Partial<CloudinaryCredentials>
+): UploadSignatureResult {
+  const credentials = resolveCredentials(credentialsOverride);
+
+  if (!options.folder || !options.folder.trim()) {
+    throw new Error('Upload folder is required for generating Cloudinary upload signature.');
+  }
+
+  const timestamp = options.timestamp || Math.floor(Date.now() / 1000);
+  const resourceType = options.resourceType || 'image';
+  const accessMode = options.accessMode === 'authenticated' ? 'authenticated' : 'public';
+
+  // Build parameters object to sign in alphabetical order as required by Cloudinary
+  const paramsToSign: Record<string, string | number> = {
+    folder: options.folder.trim(),
+    timestamp,
+  };
+
+  if (accessMode === 'authenticated') {
+    paramsToSign.type = 'authenticated';
+  }
+
+  if (options.publicId && options.publicId.trim()) {
+    paramsToSign.public_id = options.publicId.trim();
+  }
+
+  if (options.tags && options.tags.length > 0) {
+    paramsToSign.tags = options.tags.join(',');
+  }
+
+  if (options.transformation && options.transformation.trim()) {
+    paramsToSign.transformation = options.transformation.trim();
+  }
+
+  if (options.allowedFormats && options.allowedFormats.length > 0) {
+    paramsToSign.allowed_formats = options.allowedFormats.join(',');
+  }
+
+  // Cryptographically sign request parameters using apiSecret
+  const signature = cloudinary.utils.api_sign_request(paramsToSign, credentials.apiSecret);
+
+  // Return signed parameters - STRICT SAFEGUARD: apiSecret is never returned
+  const result: UploadSignatureResult = {
+    signature,
+    timestamp,
+    apiKey: credentials.apiKey,
+    cloudName: credentials.cloudName,
+    folder: options.folder.trim(),
+    resourceType,
+    accessMode,
+  };
+
+  if (paramsToSign.public_id) result.publicId = paramsToSign.public_id as string;
+  if (paramsToSign.tags) result.tags = paramsToSign.tags as string;
+  if (paramsToSign.transformation) result.transformation = paramsToSign.transformation as string;
+  if (paramsToSign.allowed_formats) result.allowedFormats = paramsToSign.allowed_formats as string;
+
+  return result;
+}
+
+/**
+ * Generate a protected, signed delivery URL for sensitive documents (e.g. KYC, agreements) (SRS §1.4, §10.2).
+ * Supports short-lived expiration (SRS §7.7) or authenticated CDN delivery with signature token.
+ */
+export function getProtectedAssetUrl(
+  publicId: string,
+  options?: ProtectedUrlOptions,
+  credentialsOverride?: Partial<CloudinaryCredentials>
+): string {
+  const credentials = resolveCredentials(credentialsOverride);
+  configureCloudinary(credentials);
+
+  if (!publicId || !publicId.trim()) {
+    throw new Error('Asset publicId is required to generate protected asset URL.');
+  }
+
+  const resourceType = options?.resourceType || 'image';
+
+  // If a short-lived expiration is requested (SRS §7.7), generate an expirable signed download URL
+  if (options?.expiresInSeconds && options.expiresInSeconds > 0) {
+    const expiresAt = Math.floor(Date.now() / 1000) + options.expiresInSeconds;
+    return cloudinary.utils.private_download_url(publicId.trim(), options?.format || '', {
+      resource_type: resourceType,
+      type: 'authenticated',
+      expires_at: expiresAt,
+    });
+  }
+
+  // Standard signed authenticated delivery via CDN with signature token (s--...--)
+  return cloudinary.utils.url(publicId.trim(), {
+    type: 'authenticated',
+    sign_url: true,
+    secure: true,
+    resource_type: resourceType,
+    format: options?.format,
+  });
+}
+
+/**
+ * Generate a public delivery URL for public property images and media (SRS §1.4, §12.2).
+ */
+export function getPublicAssetUrl(
+  publicId: string,
+  options?: PublicUrlOptions,
+  credentialsOverride?: Partial<CloudinaryCredentials>
+): string {
+  const credentials = resolveCredentials(credentialsOverride);
+  configureCloudinary(credentials);
+
+  if (!publicId || !publicId.trim()) {
+    throw new Error('Asset publicId is required to generate public asset URL.');
+  }
+
+  const resourceType = options?.resourceType || 'image';
+
+  return cloudinary.utils.url(publicId.trim(), {
+    type: 'upload',
+    secure: true,
+    resource_type: resourceType,
+    format: options?.format,
+    transformation: options?.transformation || [{ quality: 'auto', fetch_format: 'auto' }],
+  });
+}
+
+/**
+ * Delete an asset from Cloudinary (public or authenticated)
+ */
+export async function deleteAsset(
+  publicId: string,
+  options?: { resourceType?: AssetResourceType; accessMode?: AssetAccessType },
+  credentialsOverride?: Partial<CloudinaryCredentials>
+): Promise<{ result: string }> {
+  const credentials = resolveCredentials(credentialsOverride);
+  configureCloudinary(credentials);
+
+  if (!publicId || !publicId.trim()) {
+    throw new Error('Asset publicId is required for deletion.');
+  }
+
+  const resourceType = options?.resourceType || 'image';
+  const type = options?.accessMode === 'authenticated' ? 'authenticated' : 'upload';
+
+  return cloudinary.uploader.destroy(publicId.trim(), {
+    resource_type: resourceType,
+    type,
+  });
+}

@@ -1,0 +1,291 @@
+import { UserModel, IUser } from '../models/User';
+import { RoleModel, UserRoleAssignmentModel, IRole } from '../../access-control/models';
+import {
+  ROLE_KEYS,
+  SYSTEM_ROLES,
+  RoleKey,
+} from '../../../authorization/types';
+import {
+  RoleNotAssignedError,
+  UserAccountInactiveError,
+  UserNotProvisionedError,
+} from '../../access-control/services/access-control.service';
+import { UpdateProfileDto } from '../validation/me.validation';
+import { SanitizedUser, WorkspaceSummary } from '../types';
+
+export { SanitizedUser, WorkspaceSummary };
+
+export function sanitizeUser(user: IUser): SanitizedUser {
+  return {
+    id: user._id.toString(),
+    clerkUserId: user.clerkUserId,
+    email: user.email,
+    phone: user.phone || undefined,
+    displayName: user.displayName,
+    avatarAssetId: user.avatarAssetId || undefined,
+    status: user.status,
+    lastSeenAt: user.lastSeenAt || undefined,
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+  };
+}
+
+export class UserService {
+  /**
+   * On first authenticated request, create or reconcile internal users record by clerkUserId (SRS §10.1).
+   */
+  public static async reconcileOrCreateUser(
+    clerkUserId: string,
+    claims?: Record<string, unknown>
+  ): Promise<IUser> {
+    let user = await UserModel.findOne({ clerkUserId });
+
+    if (!user) {
+      const email =
+        (claims?.email as string) ||
+        (claims?.sub as string) ||
+        `${clerkUserId}@placeholder.local`;
+      const displayName =
+        (claims?.name as string) ||
+        (claims?.given_name as string) ||
+        email.split('@')[0] ||
+        'User';
+
+      user = await UserModel.create({
+        clerkUserId,
+        email: email.toLowerCase(),
+        displayName,
+        status: 'active',
+        lastSeenAt: new Date(),
+      });
+
+      // Assign default student_tenant role if role assignments are empty
+      let studentRole = await RoleModel.findOne({ key: ROLE_KEYS.STUDENT_TENANT });
+      if (!studentRole) {
+        studentRole = await RoleModel.create({
+          key: ROLE_KEYS.STUDENT_TENANT,
+          name: SYSTEM_ROLES.student_tenant.name,
+          description: SYSTEM_ROLES.student_tenant.description,
+          isSystemRole: true,
+        });
+      }
+
+      await UserRoleAssignmentModel.create({
+        userId: user._id,
+        roleId: studentRole._id,
+        scopeType: 'own_record',
+        scopeIds: [],
+        isActive: true,
+      });
+    } else {
+      user.lastSeenAt = new Date();
+      await user.save();
+    }
+
+    return user;
+  }
+
+  /**
+   * Get current user profile and role context (SRS §6.1, §7.2 /api/v1/me).
+   */
+  public static async getUserProfile(
+    clerkUserId: string,
+    requestedRoleKey?: string
+  ) {
+    const user = await UserModel.findOne({ clerkUserId });
+    if (!user) {
+      throw new UserNotProvisionedError();
+    }
+
+    if (user.status !== 'active') {
+      throw new UserAccountInactiveError(user.status);
+    }
+
+    // Fetch active role assignments
+    const assignments = await UserRoleAssignmentModel.find({
+      userId: user._id,
+      isActive: true,
+    }).populate<{ roleId: IRole }>('roleId');
+
+    const availableRoles = assignments.map((assignment) => {
+      const role = assignment.roleId as IRole;
+      return {
+        assignmentId: assignment._id.toString(),
+        roleKey: role.key,
+        roleName: role.name,
+        scopeType: assignment.scopeType,
+        scopeIds: assignment.scopeIds || [],
+        isActive: assignment.isActive,
+      };
+    });
+
+    // Resolve active workspace
+    let activeWorkspace: (typeof availableRoles)[0] | null = null;
+    let needsActiveRoleSelection = false;
+
+    if (requestedRoleKey) {
+      const matched = availableRoles.find((r) => r.roleKey === requestedRoleKey);
+      if (!matched) {
+        throw new RoleNotAssignedError(requestedRoleKey);
+      }
+      activeWorkspace = matched;
+    } else {
+      if (availableRoles.length === 1) {
+        activeWorkspace = availableRoles[0];
+      } else if (availableRoles.length > 1) {
+        // Multi-role user without X-Active-Role header: profile is returned,
+        // but active workspace remains unselected (SRS §2.1)
+        needsActiveRoleSelection = true;
+      }
+    }
+
+    return {
+      user: sanitizeUser(user),
+      activeWorkspace,
+      availableRoles,
+      needsActiveRoleSelection,
+    };
+  }
+
+  /**
+   * Update permitted application profile fields (SRS §6.1, §7.2 PATCH /api/v1/me).
+   * Prevents mass assignment by allow-listing strictly displayName, phone, avatarAssetId.
+   */
+  public static async updateUserProfile(
+    clerkUserId: string,
+    updateData: UpdateProfileDto
+  ): Promise<SanitizedUser> {
+    const user = await UserModel.findOne({ clerkUserId });
+    if (!user) {
+      throw new UserNotProvisionedError();
+    }
+
+    if (user.status !== 'active') {
+      throw new UserAccountInactiveError(user.status);
+    }
+
+    if (updateData.displayName !== undefined) {
+      user.displayName = updateData.displayName.trim();
+    }
+
+    if (updateData.phone !== undefined) {
+      user.phone = updateData.phone ? updateData.phone.trim() : undefined;
+    }
+
+    if (updateData.avatarAssetId !== undefined) {
+      user.avatarAssetId = updateData.avatarAssetId ? updateData.avatarAssetId.trim() : undefined;
+    }
+
+    await user.save();
+    return sanitizeUser(user);
+  }
+
+  /**
+   * Get available workspaces and role assignments for the current user (SRS §4.1, §6.1, §7.2 GET /api/v1/me/workspaces).
+   */
+  public static async getUserWorkspaces(
+    clerkUserId: string,
+    requestedRoleKey?: string
+  ) {
+    const user = await UserModel.findOne({ clerkUserId });
+    if (!user) {
+      throw new UserNotProvisionedError();
+    }
+
+    if (user.status !== 'active') {
+      throw new UserAccountInactiveError(user.status);
+    }
+
+    const assignments = await UserRoleAssignmentModel.find({
+      userId: user._id,
+      isActive: true,
+    }).populate<{ roleId: IRole }>('roleId');
+
+    // Determine current active role
+    let activeRoleKey: RoleKey | null = null;
+    if (requestedRoleKey) {
+      const match = assignments.find((a) => (a.roleId as IRole).key === requestedRoleKey);
+      if (match) {
+        activeRoleKey = (match.roleId as IRole).key;
+      }
+    } else if (assignments.length === 1) {
+      activeRoleKey = (assignments[0].roleId as IRole).key;
+    }
+
+    const workspaces: WorkspaceSummary[] = assignments.map((assignment) => {
+      const role = assignment.roleId as IRole;
+      const roleMeta = SYSTEM_ROLES[role.key];
+      const isCurrentActive = activeRoleKey ? role.key === activeRoleKey : false;
+
+      return {
+        assignmentId: assignment._id.toString(),
+        roleKey: role.key,
+        roleName: role.name,
+        description: role.description || roleMeta?.description || '',
+        scopeType: assignment.scopeType,
+        scopeIds: assignment.scopeIds || [],
+        isActive: assignment.isActive,
+        isCurrentActive,
+        workspaceContext: {
+          scopeType: assignment.scopeType,
+          scopeEntitiesCount: assignment.scopeIds?.length || 0,
+          allowedScopes: roleMeta?.allowedScopes || [assignment.scopeType],
+        },
+      };
+    });
+
+    return {
+      activeRole: activeRoleKey,
+      totalWorkspaces: workspaces.length,
+      workspaces,
+    };
+  }
+
+  /**
+   * Validate and set active workspace context (SRS §7.2 POST /api/v1/me/active-workspace).
+   */
+  public static async setActiveWorkspace(
+    clerkUserId: string,
+    targetRoleKey: RoleKey
+  ) {
+    const user = await UserModel.findOne({ clerkUserId });
+    if (!user) {
+      throw new UserNotProvisionedError();
+    }
+
+    if (user.status !== 'active') {
+      throw new UserAccountInactiveError(user.status);
+    }
+
+    const assignments = await UserRoleAssignmentModel.find({
+      userId: user._id,
+      isActive: true,
+    }).populate<{ roleId: IRole }>('roleId');
+
+    const matchedAssignment = assignments.find(
+      (a) => (a.roleId as IRole).key === targetRoleKey
+    );
+
+    if (!matchedAssignment) {
+      throw new RoleNotAssignedError(targetRoleKey);
+    }
+
+    const role = matchedAssignment.roleId as IRole;
+
+    return {
+      message: 'Active workspace context validated successfully.',
+      activeWorkspace: {
+        assignmentId: matchedAssignment._id.toString(),
+        roleKey: role.key,
+        roleName: role.name,
+        scopeType: matchedAssignment.scopeType,
+        scopeIds: matchedAssignment.scopeIds || [],
+      },
+      headerRequirement: {
+        header: 'X-Active-Role',
+        value: role.key,
+        instruction: 'Include header "X-Active-Role: ' + role.key + '" in subsequent requests to operate within this active workspace context.',
+      },
+    };
+  }
+}
