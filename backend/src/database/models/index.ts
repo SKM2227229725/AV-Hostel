@@ -6,3 +6,5 @@ export * from './inventory';
 export * from './marketplace/SavedProperty';
 export * from './enquiries';
 export * from './bookings';
+export * from './tenants';
+export * from './finance';

@@ -1,0 +1,57 @@
+import { z } from 'zod';
+
+const OBJECT_ID_REGEX = /^[0-9a-fA-F]{24}$/;
+
+export const documentIdParamSchema = z
+  .object({
+    id: z.string().regex(OBJECT_ID_REGEX, { message: 'Invalid Tenant ID format.' }),
+    docId: z.string().regex(OBJECT_ID_REGEX, { message: 'Invalid Document ID format.' }),
+  })
+  .strict();
+
+export type DocumentIdParamDto = z.infer<typeof documentIdParamSchema>;
+
+export const attachTenantDocumentSchema = z
+  .object({
+    documentType: z.enum([
+      'id_proof',
+      'college_id',
+      'admission_letter',
+      'police_verification',
+      'agreement',
+      'other',
+    ], { required_error: 'documentType is required.' }),
+    cloudinaryPublicId: z
+      .string({ required_error: 'cloudinaryPublicId is required.' })
+      .trim()
+      .min(3, 'cloudinaryPublicId must be at least 3 characters.')
+      .max(255, 'cloudinaryPublicId cannot exceed 255 characters.'),
+    originalFilename: z.string().trim().max(255).optional(),
+    format: z.string().trim().max(20).optional(),
+    sizeBytes: z.number().int().min(0).optional(),
+  })
+  .strict();
+
+export type AttachTenantDocumentDto = z.infer<typeof attachTenantDocumentSchema>;
+
+export const uploadSignatureRequestSchema = z
+  .object({
+    folder: z.string().trim().min(1, 'folder cannot be empty.').max(255),
+    category: z.enum(['document', 'image', 'kyc', 'agreement']).default('document'),
+    publicId: z.string().trim().max(255).optional(),
+  })
+  .strict();
+
+export type UploadSignatureRequestDto = z.infer<typeof uploadSignatureRequestSchema>;
+
+export const assetAccessParamSchema = z
+  .object({
+    assetId: z
+      .string({ required_error: 'Asset ID is required.' })
+      .trim()
+      .min(3, 'Asset ID must be at least 3 characters.')
+      .max(500),
+  })
+  .strict();
+
+export type AssetAccessParamDto = z.infer<typeof assetAccessParamSchema>;

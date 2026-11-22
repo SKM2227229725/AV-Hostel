@@ -9,6 +9,13 @@ import { savedPropertyRouter } from '../modules/marketplace/routes/saved-propert
 import { enquiryRouter } from '../modules/enquiries/routes/enquiry.routes';
 import { visitRouter } from '../modules/enquiries/routes/visit.routes';
 import { bookingRouter } from '../modules/bookings/routes/booking.routes';
+import { tenantRouter } from '../modules/tenants/routes/tenant.routes';
+import { allocationRouter } from '../modules/tenants/routes/allocation.routes';
+import { agreementRouter } from '../modules/tenants/routes/agreement.routes';
+import { uploadRouter, fileAccessRouter } from '../modules/tenants/routes/document.routes';
+import { invoiceRouter } from '../modules/finance/routes/invoice.routes';
+import { paymentRouter } from '../modules/finance/routes/payment.routes';
+import { depositRouter } from '../modules/finance/routes/deposit.routes';
 import { requireAuth } from '../middleware/auth';
 import { sendSuccess } from '../shared/response';
 
@@ -46,6 +53,21 @@ apiRouter.use('/visits', visitRouter);
 
 // Bookings routes (SRS Table 10, Table 11, Table 22, Table 26)
 apiRouter.use('/bookings', bookingRouter);
+
+// Tenant & Bed Allocation routes (SRS Table 10, Table 11, Table 23, Table 26)
+apiRouter.use('/tenants', tenantRouter);
+apiRouter.use('/allocations', allocationRouter);
+
+// Agreements & Document Management routes (SRS §7.7, Table 23, Table 24, Table 26)
+apiRouter.use('/agreements', agreementRouter);
+apiRouter.use('/uploads', uploadRouter);
+apiRouter.use('/files', fileAccessRouter);
+
+// Financial Management routes: Invoices, Payments, Deposits (SRS §3.3, §4.4, §7.6 Table 23, Table 26)
+apiRouter.use('/invoices', invoiceRouter);
+apiRouter.use('/payments', paymentRouter);
+apiRouter.use('/manual-payments', paymentRouter);
+apiRouter.use('/deposits', depositRouter);
 
 // Authentication verification endpoint (Task 0.8)
 apiRouter.get('/auth/protected', requireAuth, (req: Request, res: Response) => {
