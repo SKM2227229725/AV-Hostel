@@ -27,6 +27,15 @@ export async function loadUserContextMiddleware(
 
   // If user context is already attached to request, proceed
   if (req.userContext) {
+    if (req.userContext.userStatus !== 'active') {
+      sendError(
+        res,
+        'USER_INACTIVE',
+        `User account is ${req.userContext.userStatus}. Access denied.`,
+        403
+      );
+      return;
+    }
     next();
     return;
   }
