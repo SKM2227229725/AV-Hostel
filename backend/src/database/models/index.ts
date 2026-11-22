@@ -9,3 +9,6 @@ export * from './bookings';
 export * from './tenants';
 export * from './finance';
 export * from './operations';
+export * from './notifications';
+export * from './support';
+export * from './audit';

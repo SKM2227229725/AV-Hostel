@@ -22,6 +22,9 @@ import { noticeRouter } from '../modules/operations/routes/notice.routes';
 import { visitorRouter } from '../modules/operations/routes/visitor.routes';
 import { attendanceRouter } from '../modules/operations/routes/attendance.routes';
 import { moveOutRouter } from '../modules/operations/routes/move-out.routes';
+import { notificationRouter } from '../modules/notifications/routes/notification.routes';
+import { supportRouter } from '../modules/support/routes/support.routes';
+import { auditRouter } from '../modules/audit/routes/audit.routes';
 import { requireAuth } from '../middleware/auth';
 import { sendSuccess } from '../shared/response';
 
@@ -84,6 +87,11 @@ apiRouter.use('/notices', noticeRouter);
 apiRouter.use('/visitors', visitorRouter);
 apiRouter.use('/attendance', attendanceRouter);
 apiRouter.use('/move-out-requests', moveOutRouter);
+
+// Notifications, Support & Audit routes (SRS §13, Table 14, Table 19, Table 20)
+apiRouter.use('/notifications', notificationRouter);
+apiRouter.use('/support-tickets', supportRouter);
+apiRouter.use('/audit-logs', auditRouter);
 
 // Authentication verification endpoint (Task 0.8)
 apiRouter.get('/auth/protected', requireAuth, (req: Request, res: Response) => {
