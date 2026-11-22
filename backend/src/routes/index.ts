@@ -18,6 +18,10 @@ import { paymentRouter } from '../modules/finance/routes/payment.routes';
 import { depositRouter } from '../modules/finance/routes/deposit.routes';
 import { complaintRouter } from '../modules/operations/routes/complaint.routes';
 import { maintenanceRouter } from '../modules/operations/routes/maintenance.routes';
+import { noticeRouter } from '../modules/operations/routes/notice.routes';
+import { visitorRouter } from '../modules/operations/routes/visitor.routes';
+import { attendanceRouter } from '../modules/operations/routes/attendance.routes';
+import { moveOutRouter } from '../modules/operations/routes/move-out.routes';
 import { requireAuth } from '../middleware/auth';
 import { sendSuccess } from '../shared/response';
 
@@ -74,6 +78,12 @@ apiRouter.use('/deposits', depositRouter);
 // Hostel Operations, Complaints & Maintenance routes (SRS §4.5, §4.6, §4.7, §7.6 Table 23)
 apiRouter.use('/complaints', complaintRouter);
 apiRouter.use('/maintenance-tasks', maintenanceRouter);
+
+// Notices, Visitors, Attendance & Move-Out routes (SRS §6.6, §7.6 Table 23, §9.0)
+apiRouter.use('/notices', noticeRouter);
+apiRouter.use('/visitors', visitorRouter);
+apiRouter.use('/attendance', attendanceRouter);
+apiRouter.use('/move-out-requests', moveOutRouter);
 
 // Authentication verification endpoint (Task 0.8)
 apiRouter.get('/auth/protected', requireAuth, (req: Request, res: Response) => {
