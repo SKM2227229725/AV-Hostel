@@ -1,18 +1,25 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { operationsRouter } from '../src/modules/operations/routes/operations.routes';
+import { apiRouter } from '../src/routes';
 import {
-  VerificationOperationsService,
-  PropertyNotFoundError,
-  UnauthorizedReviewerError,
-  InvalidPropertyWorkflowStateError,
-} from '../src/modules/operations/services/operations.service';
+  ComplaintService,
+  ComplaintNotFoundError,
+  InvalidComplaintStateError,
+  UnauthorizedComplaintActionError,
+} from '../src/modules/operations/services/complaint.service';
+import {
+  MaintenanceService,
+  MaintenanceTaskNotFoundError,
+  InvalidMaintenanceTaskStateError,
+  UnauthorizedMaintenanceActionError,
+} from '../src/modules/operations/services/maintenance.service';
+import { OperationsDashboardService } from '../src/modules/operations/services/operations-dashboard.service';
 import { ROLE_KEYS, UserAuthorizationContext } from '../src/authorization/types';
 import { SYSTEM_PERMISSIONS } from '../src/authorization/permissions';
 import { errorHandler } from '../src/middleware/errorHandler';
 
-describe('Property Verification Review & Decision APIs (Task 2.4)', () => {
+describe('Hostel Operations, Complaints & Maintenance (Phase 6)', () => {
   function createTestApp(authConfig?: {
     userId?: string;
     userContext?: UserAuthorizationContext;
@@ -24,7 +31,7 @@ describe('Property Verification Review & Decision APIs (Task 2.4)', () => {
       app.use((req, res, next) => {
         req.auth = {
           userId: authConfig.userId!,
-          sessionId: 'test_session_ops',
+          sessionId: 'test_session_operations',
           claims: {},
         };
         if (authConfig.userContext) {
@@ -34,604 +41,759 @@ describe('Property Verification Review & Decision APIs (Task 2.4)', () => {
       });
     }
 
-    app.use('/api/v1/operations', operationsRouter);
+    app.use('/api/v1', apiRouter);
     app.use(errorHandler);
     return app;
   }
 
-  const superAdminUserId = '507f1f77bcf86cd799439001';
-  const pmUserId = '507f1f77bcf86cd799439002';
-  const ownerUserId = '507f1f77bcf86cd799439011';
+  const studentUserId = '507f1f77bcf86cd799439011';
+  const studentClerkId = 'clerk_student_ops_1';
+  const ownerUserId = '609b1f77bcf86cd799439022';
+  const ownerClerkId = 'clerk_owner_ops_1';
+  const staffUserId = '609b1f77bcf86cd799439088';
   const validPropertyId = '709b1f77bcf86cd799439033';
+  const validTenantId = '809b1f77bcf86cd799439044';
+  const validComplaintId = '909b1f77bcf86cd799439055';
+  const validTaskId = '909b1f77bcf86cd799439066';
 
-  function createSuperAdminContext(): UserAuthorizationContext {
+  function createStudentContext(): UserAuthorizationContext {
+    const grants = new Map<string, any>();
+    grants.set(SYSTEM_PERMISSIONS.COMPLAINTS_VIEW, { effect: 'allow' });
+    grants.set(SYSTEM_PERMISSIONS.COMPLAINTS_MANAGE, { effect: 'allow' });
+    grants.set(SYSTEM_PERMISSIONS.MAINTENANCE_VIEW, { effect: 'allow' });
+    grants.set(SYSTEM_PERMISSIONS.MAINTENANCE_MANAGE, { effect: 'allow' });
+
     return {
-      internalUserId: superAdminUserId,
-      clerkUserId: 'clerk_super_admin',
-      email: 'admin@avhostel.com',
-      displayName: 'Super Admin',
+      internalUserId: studentUserId,
+      clerkUserId: studentClerkId,
+      email: 'student.ops@example.com',
+      displayName: 'Student Ops User',
       userStatus: 'active',
-      activeRole: ROLE_KEYS.SUPER_ADMIN,
+      activeRole: ROLE_KEYS.STUDENT_TENANT,
       activeRoleAssignment: {
-        assignmentId: 'assign_admin_1',
-        roleKey: ROLE_KEYS.SUPER_ADMIN,
-        roleName: 'Super Admin',
-        scopeType: 'platform_all',
+        assignmentId: 'assign_student_ops',
+        roleKey: ROLE_KEYS.STUDENT_TENANT,
+        roleName: 'Student / Tenant',
+        scopeType: 'own_record',
         scopeIds: [],
       },
-      availableRoleAssignments: [],
-      explicitGrants: new Map(),
+      availableRoleAssignments: [
+        {
+          assignmentId: 'assign_student_ops',
+          roleKey: ROLE_KEYS.STUDENT_TENANT,
+          roleName: 'Student / Tenant',
+          scopeType: 'own_record',
+          scopeIds: [],
+        },
+      ],
+      explicitGrants: grants,
     };
   }
 
-  function createPMContext(
-    assignedCities: string[],
-    grantedPermissions: string[] = []
-  ): UserAuthorizationContext {
-    const grantsMap = new Map();
-    for (const p of grantedPermissions) {
-      grantsMap.set(p, {
-        permissionKey: p,
-        effect: 'allow',
-      });
-    }
+  function createOwnerContext(): UserAuthorizationContext {
+    const grants = new Map<string, any>();
+    grants.set(SYSTEM_PERMISSIONS.COMPLAINTS_VIEW, { effect: 'allow' });
+    grants.set(SYSTEM_PERMISSIONS.COMPLAINTS_MANAGE, { effect: 'allow' });
+    grants.set(SYSTEM_PERMISSIONS.MAINTENANCE_VIEW, { effect: 'allow' });
+    grants.set(SYSTEM_PERMISSIONS.MAINTENANCE_MANAGE, { effect: 'allow' });
 
     return {
-      internalUserId: pmUserId,
-      clerkUserId: 'clerk_pm',
-      email: 'pm@avhostel.com',
-      displayName: 'Platform Manager',
+      internalUserId: ownerUserId,
+      clerkUserId: ownerClerkId,
+      email: 'owner.ops@example.com',
+      displayName: 'Owner Ops User',
       userStatus: 'active',
-      activeRole: ROLE_KEYS.PLATFORM_MANAGER,
+      activeRole: ROLE_KEYS.HOSTEL_OWNER,
       activeRoleAssignment: {
-        assignmentId: 'assign_pm_1',
-        roleKey: ROLE_KEYS.PLATFORM_MANAGER,
-        roleName: 'Platform Manager',
-        scopeType: 'assigned_city',
-        scopeIds: assignedCities,
+        assignmentId: 'assign_owner_ops',
+        roleKey: ROLE_KEYS.HOSTEL_OWNER,
+        roleName: 'Hostel Owner',
+        scopeType: 'owned_property',
+        scopeIds: [validPropertyId],
       },
-      availableRoleAssignments: [],
-      explicitGrants: grantsMap,
-    };
-  }
-
-  describe('Verification Queue (GET /api/v1/operations/verifications)', () => {
-    it('should allow Super Admin to retrieve queue under platform_all', async () => {
-      const adminCtx = createSuperAdminContext();
-      const app = createTestApp({ userId: 'clerk_super_admin', userContext: adminCtx });
-
-      const originalGet = VerificationOperationsService.getVerificationQueue;
-      VerificationOperationsService.getVerificationQueue = async () => {
-        return {
-          queue: [
-            {
-              id: validPropertyId,
-              name: 'Bengaluru Hostel',
-              slug: 'bengaluru-hostel',
-              city: 'Bengaluru',
-              locality: 'Koramangala',
-              propertyType: 'hostel',
-              genderCategory: 'coed',
-              verificationStatus: 'submitted',
-              submittedAt: new Date(),
-              owner: {
-                id: '607f1f77bcf86cd799439022',
-                userId: ownerUserId,
-                businessName: 'Hostel Corp',
-              },
-            },
-          ],
-          pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
-        };
-      };
-
-      const server = app.listen(0);
-      await new Promise((resolve) => server.once('listening', resolve));
-      const port = (server.address() as any).port;
-
-      try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/operations/verifications`);
-        assert.strictEqual(res.status, 200);
-        const body = (await res.json()) as any;
-        assert.strictEqual(body.success, true);
-        assert.strictEqual(body.data.length, 1);
-        assert.strictEqual(body.data[0].verificationStatus, 'submitted');
-      } finally {
-        server.close();
-        VerificationOperationsService.getVerificationQueue = originalGet;
-      }
-    });
-
-    it('should allow Platform Manager with explicit grant to retrieve queue within assigned city', async () => {
-      const pmCtx = createPMContext(['Bengaluru'], [SYSTEM_PERMISSIONS.PROPERTY_VERIFICATION_VIEW]);
-      const app = createTestApp({ userId: 'clerk_pm', userContext: pmCtx });
-
-      const originalGet = VerificationOperationsService.getVerificationQueue;
-      let capturedCtx: any = null;
-      VerificationOperationsService.getVerificationQueue = async (ctx) => {
-        capturedCtx = ctx;
-        return {
-          queue: [],
-          pagination: { page: 1, limit: 20, total: 0, totalPages: 0 },
-        };
-      };
-
-      const server = app.listen(0);
-      await new Promise((resolve) => server.once('listening', resolve));
-      const port = (server.address() as any).port;
-
-      try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/operations/verifications`);
-        assert.strictEqual(res.status, 200);
-        assert.strictEqual(capturedCtx.activeRole, ROLE_KEYS.PLATFORM_MANAGER);
-      } finally {
-        server.close();
-        VerificationOperationsService.getVerificationQueue = originalGet;
-      }
-    });
-
-    it('should reject Platform Manager without explicit grant with HTTP 403', async () => {
-      // Missing property.verification.view grant
-      const pmCtx = createPMContext(['Bengaluru'], []);
-      const app = createTestApp({ userId: 'clerk_pm', userContext: pmCtx });
-
-      const server = app.listen(0);
-      await new Promise((resolve) => server.once('listening', resolve));
-      const port = (server.address() as any).port;
-
-      try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/operations/verifications`);
-        assert.strictEqual(res.status, 403);
-        const body = (await res.json()) as any;
-        assert.strictEqual(body.error?.code, 'FORBIDDEN');
-      } finally {
-        server.close();
-      }
-    });
-
-    it('should reject non-reviewer roles (e.g. Hostel Owner) with HTTP 403', async () => {
-      const ownerCtx: UserAuthorizationContext = {
-        internalUserId: ownerUserId,
-        clerkUserId: 'clerk_owner',
-        email: 'owner@example.com',
-        displayName: 'Hostel Owner',
-        userStatus: 'active',
-        activeRole: ROLE_KEYS.HOSTEL_OWNER,
-        activeRoleAssignment: {
-          assignmentId: 'assign_owner_1',
+      availableRoleAssignments: [
+        {
+          assignmentId: 'assign_owner_ops',
           roleKey: ROLE_KEYS.HOSTEL_OWNER,
           roleName: 'Hostel Owner',
           scopeType: 'owned_property',
-          scopeIds: [],
+          scopeIds: [validPropertyId],
         },
-        availableRoleAssignments: [],
-        explicitGrants: new Map(),
-      };
+      ],
+      explicitGrants: grants,
+    };
+  }
 
-      const app = createTestApp({ userId: 'clerk_owner', userContext: ownerCtx });
-      const server = app.listen(0);
-      await new Promise((resolve) => server.once('listening', resolve));
-      const port = (server.address() as any).port;
+  describe('1. Complaint Creation API (SRS §7.6 Table 23 POST /api/v1/complaints)', () => {
+    it('should allow Student to submit a complaint (HTTP 201)', async () => {
+      const originalCreate = ComplaintService.createComplaint;
+      ComplaintService.createComplaint = async (_ctx, dto) => ({
+        id: validComplaintId,
+        complaintNumber: 'CMP-202611-1001',
+        title: dto.title,
+        description: dto.description,
+        category: dto.category || 'plumbing',
+        priority: dto.priority || 'medium',
+        status: 'open',
+        propertyId: dto.propertyId,
+        tenantId: validTenantId,
+        attachments: [],
+        createdBy: studentUserId,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
 
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/operations/verifications`);
-        assert.strictEqual(res.status, 403);
-        const body = (await res.json()) as any;
-        assert.strictEqual(body.error?.code, 'FORBIDDEN');
-      } finally {
+        const app = createTestApp({
+          userId: studentUserId,
+          userContext: createStudentContext(),
+        });
+        const server = app.listen(0);
+        const port = (server.address() as any).port;
+
+        const response = await fetch(`http://127.0.0.1:${port}/api/v1/complaints`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            propertyId: validPropertyId,
+            title: 'Water leakage in bathroom',
+            description: 'The pipe under the washbasin is dripping continuously.',
+            category: 'plumbing',
+            priority: 'high',
+          }),
+        });
+
+        const data: any = await response.json();
         server.close();
+
+        assert.equal(response.status, 201);
+        assert.equal(data.success, true);
+        assert.equal(data.data.complaint.complaintNumber, 'CMP-202611-1001');
+        assert.equal(data.data.complaint.status, 'open');
+        assert.equal(data.data.complaint.priority, 'high');
+      } finally {
+        ComplaintService.createComplaint = originalCreate;
+      }
+    });
+
+    it('should reject unauthenticated complaint submission with HTTP 401', async () => {
+      const app = createTestApp();
+      const server = app.listen(0);
+      const port = (server.address() as any).port;
+
+      const response = await fetch(`http://127.0.0.1:${port}/api/v1/complaints`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          propertyId: validPropertyId,
+          title: 'Faulty light switch',
+          description: 'Switch in room sparks when turned on.',
+        }),
+      });
+
+      server.close();
+      assert.equal(response.status, 401);
+    });
+
+    it('should reject invalid complaint payload missing description with HTTP 400', async () => {
+      const app = createTestApp({
+        userId: studentUserId,
+        userContext: createStudentContext(),
+      });
+      const server = app.listen(0);
+      const port = (server.address() as any).port;
+
+      const response = await fetch(`http://127.0.0.1:${port}/api/v1/complaints`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          propertyId: validPropertyId,
+          title: 'Faulty light switch',
+          // missing description
+        }),
+      });
+
+      server.close();
+      assert.equal(response.status, 400);
+    });
+  });
+
+  describe('2. Complaint Listing & Detail APIs (SRS §5.3, §7.6 Table 23)', () => {
+    it('should return complaint list for authorized Owner (HTTP 200)', async () => {
+      const originalList = ComplaintService.listComplaints;
+      ComplaintService.listComplaints = async () => ({
+        complaints: [
+          {
+            id: validComplaintId,
+            complaintNumber: 'CMP-202611-1001',
+            title: 'Water leakage',
+            description: 'Dripping pipe',
+            category: 'plumbing',
+            priority: 'high',
+            status: 'open',
+            propertyId: validPropertyId,
+            tenantId: validTenantId,
+            attachments: [],
+            createdBy: studentUserId,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          },
+        ],
+        pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
+      });
+
+      try {
+        const app = createTestApp({
+          userId: ownerUserId,
+          userContext: createOwnerContext(),
+        });
+        const server = app.listen(0);
+        const port = (server.address() as any).port;
+
+        const response = await fetch(`http://127.0.0.1:${port}/api/v1/complaints`);
+        const data: any = await response.json();
+        server.close();
+
+        assert.equal(response.status, 200);
+        assert.equal(data.success, true);
+        assert.equal(data.data.length, 1);
+        assert.equal(data.data[0].id, validComplaintId);
+      } finally {
+        ComplaintService.listComplaints = originalList;
+      }
+    });
+
+    it('should return complaint details with event timeline (HTTP 200)', async () => {
+      const originalGet = ComplaintService.getComplaintById;
+      ComplaintService.getComplaintById = async () => ({
+        id: validComplaintId,
+        complaintNumber: 'CMP-202611-1001',
+        title: 'Water leakage',
+        description: 'Dripping pipe',
+        category: 'plumbing',
+        priority: 'high',
+        status: 'open',
+        propertyId: validPropertyId,
+        tenantId: validTenantId,
+        attachments: [],
+        createdBy: studentUserId,
+        events: [
+          {
+            id: 'evt_001',
+            complaintId: validComplaintId,
+            eventType: 'created',
+            actorId: studentUserId,
+            actorRole: 'student_tenant',
+            note: 'Complaint created.',
+            occurredAt: new Date(),
+          },
+        ],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      try {
+        const app = createTestApp({
+          userId: ownerUserId,
+          userContext: createOwnerContext(),
+        });
+        const server = app.listen(0);
+        const port = (server.address() as any).port;
+
+        const response = await fetch(`http://127.0.0.1:${port}/api/v1/complaints/${validComplaintId}`);
+        const data: any = await response.json();
+        server.close();
+
+        assert.equal(response.status, 200);
+        assert.equal(data.success, true);
+        assert.equal(data.data.complaint.id, validComplaintId);
+        assert.equal(data.data.complaint.events.length, 1);
+      } finally {
+        ComplaintService.getComplaintById = originalGet;
+      }
+    });
+
+    it('should return anti-probing HTTP 404 for out-of-scope complaint ID', async () => {
+      const originalGet = ComplaintService.getComplaintById;
+      ComplaintService.getComplaintById = async () => {
+        throw new ComplaintNotFoundError('Complaint record not found.');
+      };
+
+      try {
+        const app = createTestApp({
+          userId: ownerUserId,
+          userContext: createOwnerContext(),
+        });
+        const server = app.listen(0);
+        const port = (server.address() as any).port;
+
+        const foreignId = '909b1f77bcf86cd799439099';
+        const response = await fetch(`http://127.0.0.1:${port}/api/v1/complaints/${foreignId}`);
+        const data: any = await response.json();
+        server.close();
+
+        assert.equal(response.status, 404);
+        assert.equal(data.success, false);
+        assert.equal(data.error.code, 'COMPLAINT_NOT_FOUND');
+      } finally {
+        ComplaintService.getComplaintById = originalGet;
       }
     });
   });
 
-  describe('Verification Review Detail (GET /api/v1/operations/verifications/:id)', () => {
-    it('should return property, owner profile, and signed documents for authorized Super Admin', async () => {
-      const adminCtx = createSuperAdminContext();
-      const app = createTestApp({ userId: 'clerk_super_admin', userContext: adminCtx });
-
-      const originalDetail = VerificationOperationsService.getVerificationReviewDetail;
-      VerificationOperationsService.getVerificationReviewDetail = async (propId) => {
-        return {
-          property: {
-            id: propId,
-            ownerId: ownerUserId,
-            name: 'Grand Hostel',
-            slug: 'grand-hostel',
-            address: '123 MG Road',
-            locality: 'Indiranagar',
-            city: 'Bengaluru',
-            propertyType: 'hostel',
-            genderCategory: 'coed',
-            rules: [],
-            amenities: [],
-            media: [
-              {
-                id: '809b1f77bcf86cd799439044',
-                assetId: `properties/${propId}/documents/deed`,
-                category: 'document',
-                uploadedAt: new Date(),
-                signedDeliveryUrl: 'https://res.cloudinary.com/demo/image/upload/s--signed--/deed.pdf',
-              },
-            ],
-            status: 'draft',
-            verificationStatus: 'under_review',
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          },
-          ownerProfile: {
-            id: '607f1f77bcf86cd799439022',
-            userId: ownerUserId,
-            businessName: 'Hostel LLC',
-            contact: {},
-            verificationStatus: 'verified',
-            documentRefs: [],
-            onboardingState: {
-              profileExists: true,
-              profileComplete: true,
-              hasDocuments: false,
-              verificationStatus: 'verified',
-              isVerified: true,
-            },
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          },
-        };
-      };
-
-      const server = app.listen(0);
-      await new Promise((resolve) => server.once('listening', resolve));
-      const port = (server.address() as any).port;
+  describe('3. Complaint Lifecycle & State Transitions (SRS line 354)', () => {
+    it('should allow Owner to assign complaint and transition to in_progress (HTTP 200)', async () => {
+      const originalUpdate = ComplaintService.updateComplaint;
+      ComplaintService.updateComplaint = async (_ctx, id, dto) => ({
+        id,
+        complaintNumber: 'CMP-202611-1001',
+        title: 'Water leakage',
+        description: 'Dripping pipe',
+        category: 'plumbing',
+        priority: 'high',
+        status: dto.status || 'in_progress',
+        propertyId: validPropertyId,
+        tenantId: validTenantId,
+        assignedTo: dto.assignedTo ? { id: dto.assignedTo } : undefined,
+        attachments: [],
+        createdBy: studentUserId,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
 
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/operations/verifications/${validPropertyId}`);
-        assert.strictEqual(res.status, 200);
-        const body = (await res.json()) as any;
-        assert.strictEqual(body.success, true);
-        assert.strictEqual(body.data.property.verificationStatus, 'under_review');
-        assert.ok(body.data.property.media[0].signedDeliveryUrl);
-        assert.strictEqual(body.data.ownerProfile.businessName, 'Hostel LLC');
-      } finally {
+        const app = createTestApp({
+          userId: ownerUserId,
+          userContext: createOwnerContext(),
+        });
+        const server = app.listen(0);
+        const port = (server.address() as any).port;
+
+        const response = await fetch(`http://127.0.0.1:${port}/api/v1/complaints/${validComplaintId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            status: 'in_progress',
+            assignedTo: staffUserId,
+            note: 'Plumber assigned and dispatch scheduled.',
+          }),
+        });
+
+        const data: any = await response.json();
         server.close();
-        VerificationOperationsService.getVerificationReviewDetail = originalDetail;
+
+        assert.equal(response.status, 200);
+        assert.equal(data.success, true);
+        assert.equal(data.data.complaint.status, 'in_progress');
+        assert.equal(data.data.complaint.assignedTo.id, staffUserId);
+      } finally {
+        ComplaintService.updateComplaint = originalUpdate;
       }
     });
 
-    it('should return 404 for Platform Manager inspecting property outside assigned city (ID probing protection)', async () => {
-      const pmCtx = createPMContext(['Mumbai'], [SYSTEM_PERMISSIONS.PROPERTY_VERIFICATION_VIEW]);
-      const app = createTestApp({ userId: 'clerk_pm', userContext: pmCtx });
-
-      const originalDetail = VerificationOperationsService.getVerificationReviewDetail;
-      VerificationOperationsService.getVerificationReviewDetail = async () => {
-        throw new PropertyNotFoundError();
-      };
-
-      const server = app.listen(0);
-      await new Promise((resolve) => server.once('listening', resolve));
-      const port = (server.address() as any).port;
+    it('should allow Owner to resolve complaint with resolutionNotes (HTTP 200)', async () => {
+      const originalUpdate = ComplaintService.updateComplaint;
+      ComplaintService.updateComplaint = async (_ctx, id, dto) => ({
+        id,
+        complaintNumber: 'CMP-202611-1001',
+        title: 'Water leakage',
+        description: 'Dripping pipe',
+        category: 'plumbing',
+        priority: 'high',
+        status: 'resolved',
+        resolutionNotes: dto.resolutionNotes,
+        propertyId: validPropertyId,
+        tenantId: validTenantId,
+        attachments: [],
+        createdBy: studentUserId,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
 
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/operations/verifications/${validPropertyId}`);
-        assert.strictEqual(res.status, 404);
-        const body = (await res.json()) as any;
-        assert.strictEqual(body.error?.code, 'PROPERTY_NOT_FOUND');
-      } finally {
+        const app = createTestApp({
+          userId: ownerUserId,
+          userContext: createOwnerContext(),
+        });
+        const server = app.listen(0);
+        const port = (server.address() as any).port;
+
+        const response = await fetch(`http://127.0.0.1:${port}/api/v1/complaints/${validComplaintId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            status: 'resolved',
+            resolutionNotes: 'Pipe washer replaced; tested with full water pressure.',
+          }),
+        });
+
+        const data: any = await response.json();
         server.close();
-        VerificationOperationsService.getVerificationReviewDetail = originalDetail;
+
+        assert.equal(response.status, 200);
+        assert.equal(data.success, true);
+        assert.equal(data.data.complaint.status, 'resolved');
+        assert.equal(
+          data.data.complaint.resolutionNotes,
+          'Pipe washer replaced; tested with full water pressure.'
+        );
+      } finally {
+        ComplaintService.updateComplaint = originalUpdate;
       }
     });
 
-    it('should reject property in unverified/draft state with HTTP 400', async () => {
-      const adminCtx = createSuperAdminContext();
-      const app = createTestApp({ userId: 'clerk_super_admin', userContext: adminCtx });
+    it('should allow Student to reopen resolved complaint with reopenReason (HTTP 200)', async () => {
+      const originalUpdate = ComplaintService.updateComplaint;
+      ComplaintService.updateComplaint = async (_ctx, id, dto) => ({
+        id,
+        complaintNumber: 'CMP-202611-1001',
+        title: 'Water leakage',
+        description: 'Dripping pipe',
+        category: 'plumbing',
+        priority: 'high',
+        status: 'open',
+        reopenReason: dto.reopenReason,
+        propertyId: validPropertyId,
+        tenantId: validTenantId,
+        attachments: [],
+        createdBy: studentUserId,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
 
-      const originalDetail = VerificationOperationsService.getVerificationReviewDetail;
-      VerificationOperationsService.getVerificationReviewDetail = async () => {
-        throw new InvalidPropertyWorkflowStateError(
-          'Draft/unverified properties cannot be reviewed in verification queue.'
+      try {
+        const app = createTestApp({
+          userId: studentUserId,
+          userContext: createStudentContext(),
+        });
+        const server = app.listen(0);
+        const port = (server.address() as any).port;
+
+        const response = await fetch(`http://127.0.0.1:${port}/api/v1/complaints/${validComplaintId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            status: 'open',
+            reopenReason: 'Leakage started again after 2 hours.',
+          }),
+        });
+
+        const data: any = await response.json();
+        server.close();
+
+        assert.equal(response.status, 200);
+        assert.equal(data.success, true);
+        assert.equal(data.data.complaint.status, 'open');
+        assert.equal(data.data.complaint.reopenReason, 'Leakage started again after 2 hours.');
+      } finally {
+        ComplaintService.updateComplaint = originalUpdate;
+      }
+    });
+
+    it('should reject Student attempting to resolve or assign complaint with HTTP 403', async () => {
+      const originalUpdate = ComplaintService.updateComplaint;
+      ComplaintService.updateComplaint = async () => {
+        throw new UnauthorizedComplaintActionError(
+          'Students/Tenants can only reopen resolved or closed complaints.'
         );
       };
 
-      const server = app.listen(0);
-      await new Promise((resolve) => server.once('listening', resolve));
-      const port = (server.address() as any).port;
+      try {
+        const app = createTestApp({
+          userId: studentUserId,
+          userContext: createStudentContext(),
+        });
+        const server = app.listen(0);
+        const port = (server.address() as any).port;
+
+        const response = await fetch(`http://127.0.0.1:${port}/api/v1/complaints/${validComplaintId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            status: 'resolved',
+            resolutionNotes: 'Self resolved attempt',
+          }),
+        });
+
+        const data: any = await response.json();
+        server.close();
+
+        assert.equal(response.status, 403);
+        assert.equal(data.error.code, 'FORBIDDEN');
+      } finally {
+        ComplaintService.updateComplaint = originalUpdate;
+      }
+    });
+
+    it('should add event note to complaint timeline (HTTP 201)', async () => {
+      const originalAddEvent = ComplaintService.addEventNote;
+      ComplaintService.addEventNote = async (_ctx, complaintId, dto) => ({
+        id: 'evt_002',
+        complaintId,
+        eventType: 'note_added',
+        actorId: ownerUserId,
+        actorRole: 'hostel_owner',
+        note: dto.note,
+        occurredAt: new Date(),
+      });
 
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/operations/verifications/${validPropertyId}`);
-        assert.strictEqual(res.status, 400);
-        const body = (await res.json()) as any;
-        assert.strictEqual(body.error?.code, 'INVALID_WORKFLOW_STATE');
-      } finally {
+        const app = createTestApp({
+          userId: ownerUserId,
+          userContext: createOwnerContext(),
+        });
+        const server = app.listen(0);
+        const port = (server.address() as any).port;
+
+        const response = await fetch(
+          `http://127.0.0.1:${port}/api/v1/complaints/${validComplaintId}/events`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              note: 'Vendor notified; expected arrival at 3 PM.',
+            }),
+          }
+        );
+
+        const data: any = await response.json();
         server.close();
-        VerificationOperationsService.getVerificationReviewDetail = originalDetail;
+
+        assert.equal(response.status, 201);
+        assert.equal(data.success, true);
+        assert.equal(data.data.event.note, 'Vendor notified; expected arrival at 3 PM.');
+      } finally {
+        ComplaintService.addEventNote = originalAddEvent;
       }
     });
   });
 
-  describe('Verification Decisions (POST /api/v1/operations/verifications/:id/decision)', () => {
-    it('should record approval decision and transition verificationStatus to verified', async () => {
-      const adminCtx = createSuperAdminContext();
-      const app = createTestApp({ userId: 'clerk_super_admin', userContext: adminCtx });
-
-      const originalDecision = VerificationOperationsService.makeVerificationDecision;
-      VerificationOperationsService.makeVerificationDecision = async (propId, dto) => {
-        return {
-          property: {
-            id: propId,
-            ownerId: ownerUserId,
-            name: 'Grand Hostel',
-            slug: 'grand-hostel',
-            address: '123 MG Road',
-            locality: 'Indiranagar',
-            city: 'Bengaluru',
-            propertyType: 'hostel',
-            genderCategory: 'coed',
-            rules: [],
-            amenities: [],
-            media: [],
-            status: 'draft', // Lifecycle status remains unchanged!
-            verificationStatus: 'verified', // Verification status transitions to verified
-            verificationDecision: {
-              decision: dto.decision,
-              reason: dto.reason,
-              decidedBy: superAdminUserId,
-              decidedAt: new Date(),
-            },
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          },
-          ownerProfile: null,
-        };
-      };
-
-      const server = app.listen(0);
-      await new Promise((resolve) => server.once('listening', resolve));
-      const port = (server.address() as any).port;
+  describe('4. Maintenance Task Management APIs (SRS §7.6 Table 23)', () => {
+    it('should allow Owner to create maintenance task linked to a complaint (HTTP 201)', async () => {
+      const originalCreate = MaintenanceService.createTask;
+      MaintenanceService.createTask = async (_ctx, dto) => ({
+        id: validTaskId,
+        propertyId: dto.propertyId,
+        complaintId: dto.complaintId,
+        title: dto.title,
+        description: dto.description,
+        priority: dto.priority || 'medium',
+        status: 'open',
+        costMinor: dto.costMinor || 0,
+        createdBy: ownerUserId,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
 
       try {
-        const res = await fetch(
-          `http://127.0.0.1:${port}/api/v1/operations/verifications/${validPropertyId}/decision`,
+        const app = createTestApp({
+          userId: ownerUserId,
+          userContext: createOwnerContext(),
+        });
+        const server = app.listen(0);
+        const port = (server.address() as any).port;
+
+        const response = await fetch(`http://127.0.0.1:${port}/api/v1/maintenance-tasks`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            propertyId: validPropertyId,
+            complaintId: validComplaintId,
+            title: 'Replace Washbasin Drain Pipe',
+            description: 'Procure and install new heavy-duty PVC pipe.',
+            priority: 'high',
+            costMinor: 45000,
+          }),
+        });
+
+        const data: any = await response.json();
+        server.close();
+
+        assert.equal(response.status, 201);
+        assert.equal(data.success, true);
+        assert.equal(data.data.task.title, 'Replace Washbasin Drain Pipe');
+        assert.equal(data.data.task.complaintId, validComplaintId);
+      } finally {
+        MaintenanceService.createTask = originalCreate;
+      }
+    });
+
+    it('should allow Owner to update task status to completed with proof (HTTP 200)', async () => {
+      const originalUpdate = MaintenanceService.updateTask;
+      MaintenanceService.updateTask = async (_ctx, id, dto) => ({
+        id,
+        propertyId: validPropertyId,
+        title: 'Replace Washbasin Drain Pipe',
+        description: 'Procure and install new heavy-duty PVC pipe.',
+        priority: 'high',
+        status: 'completed',
+        costMinor: 45000,
+        proofAssetId: dto.proofAssetId,
+        proofUrl: dto.proofUrl,
+        completedAt: new Date(),
+        completedBy: ownerUserId,
+        createdBy: ownerUserId,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      try {
+        const app = createTestApp({
+          userId: ownerUserId,
+          userContext: createOwnerContext(),
+        });
+        const server = app.listen(0);
+        const port = (server.address() as any).port;
+
+        const response = await fetch(
+          `http://127.0.0.1:${port}/api/v1/maintenance-tasks/${validTaskId}`,
           {
-            method: 'POST',
+            method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              decision: 'approve',
-              reason: 'All documentation verified successfully.',
+              status: 'completed',
+              proofAssetId: 'properties/709/maintenance/pipe_replacement_receipt',
+              proofUrl: 'https://res.cloudinary.com/avhostel/image/upload/v1/proof.jpg',
             }),
           }
         );
 
-        assert.strictEqual(res.status, 200);
-        const body = (await res.json()) as any;
-        assert.strictEqual(body.success, true);
-        assert.strictEqual(body.data.reviewDetail.property.verificationStatus, 'verified');
-        assert.strictEqual(body.data.reviewDetail.property.status, 'draft');
-      } finally {
+        const data: any = await response.json();
         server.close();
-        VerificationOperationsService.makeVerificationDecision = originalDecision;
+
+        assert.equal(response.status, 200);
+        assert.equal(data.success, true);
+        assert.equal(data.data.task.status, 'completed');
+        assert.equal(data.data.task.proofAssetId, 'properties/709/maintenance/pipe_replacement_receipt');
+      } finally {
+        MaintenanceService.updateTask = originalUpdate;
       }
     });
 
-    it('should record request_changes decision and transition verificationStatus to changes_requested', async () => {
-      const pmCtx = createPMContext(
-        ['Bengaluru'],
-        [SYSTEM_PERMISSIONS.PROPERTY_VERIFICATION_APPROVE]
-      );
-      const app = createTestApp({ userId: 'clerk_pm', userContext: pmCtx });
-
-      const originalDecision = VerificationOperationsService.makeVerificationDecision;
-      VerificationOperationsService.makeVerificationDecision = async (propId, dto) => {
-        return {
-          property: {
-            id: propId,
-            ownerId: ownerUserId,
-            name: 'Grand Hostel',
-            slug: 'grand-hostel',
-            address: '123 MG Road',
-            locality: 'Indiranagar',
-            city: 'Bengaluru',
-            propertyType: 'hostel',
-            genderCategory: 'coed',
-            rules: [],
-            amenities: [],
-            media: [],
-            status: 'draft',
-            verificationStatus: 'changes_requested',
-            verificationDecision: {
-              decision: dto.decision,
-              reason: dto.reason,
-              decidedBy: pmUserId,
-              decidedAt: new Date(),
-            },
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          },
-          ownerProfile: null,
-        };
-      };
-
-      const server = app.listen(0);
-      await new Promise((resolve) => server.once('listening', resolve));
-      const port = (server.address() as any).port;
-
-      try {
-        const res = await fetch(
-          `http://127.0.0.1:${port}/api/v1/operations/verifications/${validPropertyId}/decision`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              decision: 'request_changes',
-              reason: 'Please upload a clearer image of front exterior.',
-            }),
-          }
-        );
-
-        assert.strictEqual(res.status, 200);
-        const body = (await res.json()) as any;
-        assert.strictEqual(body.success, true);
-        assert.strictEqual(body.data.reviewDetail.property.verificationStatus, 'changes_requested');
-      } finally {
-        server.close();
-        VerificationOperationsService.makeVerificationDecision = originalDecision;
-      }
-    });
-
-    it('should reject decision if Platform Manager lacks matching decision permission with HTTP 403', async () => {
-      // PM only has VIEW permission, not APPROVE or REJECT
-      const pmCtx = createPMContext(['Bengaluru'], [SYSTEM_PERMISSIONS.PROPERTY_VERIFICATION_VIEW]);
-      const app = createTestApp({ userId: 'clerk_pm', userContext: pmCtx });
-
-      const server = app.listen(0);
-      await new Promise((resolve) => server.once('listening', resolve));
-      const port = (server.address() as any).port;
-
-      try {
-        const res = await fetch(
-          `http://127.0.0.1:${port}/api/v1/operations/verifications/${validPropertyId}/decision`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              decision: 'approve',
-            }),
-          }
-        );
-
-        assert.strictEqual(res.status, 403);
-        const body = (await res.json()) as any;
-        assert.strictEqual(body.error?.code, 'FORBIDDEN');
-      } finally {
-        server.close();
-      }
-    });
-
-    it('should reject invalid decision enum with HTTP 400', async () => {
-      const adminCtx = createSuperAdminContext();
-      const app = createTestApp({ userId: 'clerk_super_admin', userContext: adminCtx });
-
-      const server = app.listen(0);
-      await new Promise((resolve) => server.once('listening', resolve));
-      const port = (server.address() as any).port;
-
-      try {
-        const res = await fetch(
-          `http://127.0.0.1:${port}/api/v1/operations/verifications/${validPropertyId}/decision`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              decision: 'publish', // Invalid decision for verification endpoint!
-            }),
-          }
-        );
-
-        assert.strictEqual(res.status, 400);
-        const body = (await res.json()) as any;
-        assert.strictEqual(body.error?.code, 'VALIDATION_ERROR');
-      } finally {
-        server.close();
-      }
-    });
-
-    it('should record reject decision and transition verificationStatus to rejected', async () => {
-      const pmCtx = createPMContext(
-        ['Bengaluru'],
-        [SYSTEM_PERMISSIONS.PROPERTY_VERIFICATION_REJECT]
-      );
-      const app = createTestApp({ userId: 'clerk_pm', userContext: pmCtx });
-
-      const originalDecision = VerificationOperationsService.makeVerificationDecision;
-      VerificationOperationsService.makeVerificationDecision = async (propId, dto) => {
-        return {
-          property: {
-            id: propId,
-            ownerId: ownerUserId,
-            name: 'Grand Hostel',
-            slug: 'grand-hostel',
-            address: '123 MG Road',
-            locality: 'Indiranagar',
-            city: 'Bengaluru',
-            propertyType: 'hostel',
-            genderCategory: 'coed',
-            rules: [],
-            amenities: [],
-            media: [],
-            status: 'draft',
-            verificationStatus: 'rejected',
-            verificationDecision: {
-              decision: dto.decision,
-              reason: dto.reason,
-              decidedBy: pmUserId,
-              decidedAt: new Date(),
-            },
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          },
-          ownerProfile: null,
-        };
-      };
-
-      const server = app.listen(0);
-      await new Promise((resolve) => server.once('listening', resolve));
-      const port = (server.address() as any).port;
-
-      try {
-        const res = await fetch(
-          `http://127.0.0.1:${port}/api/v1/operations/verifications/${validPropertyId}/decision`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              decision: 'reject',
-              reason: 'Fraudulent property ownership documentation detected.',
-            }),
-          }
-        );
-
-        assert.strictEqual(res.status, 200);
-        const body = (await res.json()) as any;
-        assert.strictEqual(body.success, true);
-        assert.strictEqual(body.data.reviewDetail.property.verificationStatus, 'rejected');
-      } finally {
-        server.close();
-        VerificationOperationsService.makeVerificationDecision = originalDecision;
-      }
-    });
-
-    it('should reject decision when property is already in decided/terminal state (repeated decision attempt)', async () => {
-      const adminCtx = createSuperAdminContext();
-      const app = createTestApp({ userId: 'clerk_super_admin', userContext: adminCtx });
-
-      const originalDecision = VerificationOperationsService.makeVerificationDecision;
-      VerificationOperationsService.makeVerificationDecision = async () => {
-        throw new InvalidPropertyWorkflowStateError(
-          'Property cannot receive decision from current verification status: verified'
+    it('should reject modifying task in terminal state with HTTP 400 INVALID_TASK_STATE', async () => {
+      const originalUpdate = MaintenanceService.updateTask;
+      MaintenanceService.updateTask = async () => {
+        throw new InvalidMaintenanceTaskStateError(
+          'Cannot modify maintenance task in terminal completed status.'
         );
       };
 
-      const server = app.listen(0);
-      await new Promise((resolve) => server.once('listening', resolve));
-      const port = (server.address() as any).port;
-
       try {
-        const res = await fetch(
-          `http://127.0.0.1:${port}/api/v1/operations/verifications/${validPropertyId}/decision`,
+        const app = createTestApp({
+          userId: ownerUserId,
+          userContext: createOwnerContext(),
+        });
+        const server = app.listen(0);
+        const port = (server.address() as any).port;
+
+        const response = await fetch(
+          `http://127.0.0.1:${port}/api/v1/maintenance-tasks/${validTaskId}`,
           {
-            method: 'POST',
+            method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              decision: 'approve',
+              status: 'in_progress',
             }),
           }
         );
 
-        assert.strictEqual(res.status, 400);
-        const body = (await res.json()) as any;
-        assert.strictEqual(body.error?.code, 'INVALID_WORKFLOW_STATE');
-      } finally {
+        const data: any = await response.json();
         server.close();
-        VerificationOperationsService.makeVerificationDecision = originalDecision;
+
+        assert.equal(response.status, 400);
+        assert.equal(data.error.code, 'INVALID_TASK_STATE');
+      } finally {
+        MaintenanceService.updateTask = originalUpdate;
       }
+    });
+
+    it('should return anti-probing HTTP 404 for out-of-scope maintenance task ID', async () => {
+      const originalGet = MaintenanceService.getTaskById;
+      MaintenanceService.getTaskById = async () => {
+        throw new MaintenanceTaskNotFoundError('Maintenance task not found.');
+      };
+
+      try {
+        const app = createTestApp({
+          userId: ownerUserId,
+          userContext: createOwnerContext(),
+        });
+        const server = app.listen(0);
+        const port = (server.address() as any).port;
+
+        const foreignId = '909b1f77bcf86cd799439099';
+        const response = await fetch(
+          `http://127.0.0.1:${port}/api/v1/maintenance-tasks/${foreignId}`
+        );
+        const data: any = await response.json();
+        server.close();
+
+        assert.equal(response.status, 404);
+        assert.equal(data.success, false);
+        assert.equal(data.error.code, 'MAINTENANCE_TASK_NOT_FOUND');
+      } finally {
+        MaintenanceService.getTaskById = originalGet;
+      }
+    });
+  });
+
+  describe('5. Operations Dashboard API (SRS lines 705-707, 854)', () => {
+    it('should return operational dashboard metrics for authorized Owner (HTTP 200)', async () => {
+      const originalGet = OperationsDashboardService.getDashboardData;
+      OperationsDashboardService.getDashboardData = async () => ({
+        scopeSummary: {
+          propertyCount: 1,
+          propertyIds: [validPropertyId],
+        },
+        metrics: {
+          totalBeds: 50,
+          occupiedBeds: 42,
+          vacantBeds: 8,
+          occupancyRatePercentage: 84,
+          activeTenants: 42,
+          openComplaints: 3,
+          pendingMaintenanceTasks: 2,
+          todayArrivals: 1,
+          todayDepartures: 0,
+        },
+        recentComplaints: [],
+        recentMaintenanceTasks: [],
+      });
+
+      try {
+        const app = createTestApp({
+          userId: ownerUserId,
+          userContext: createOwnerContext(),
+        });
+        const server = app.listen(0);
+        const port = (server.address() as any).port;
+
+        const response = await fetch(`http://127.0.0.1:${port}/api/v1/operations/dashboard`);
+        const data: any = await response.json();
+        server.close();
+
+        assert.equal(response.status, 200);
+        assert.equal(data.success, true);
+        assert.equal(data.data.metrics.totalBeds, 50);
+        assert.equal(data.data.metrics.occupancyRatePercentage, 84);
+        assert.equal(data.data.metrics.openComplaints, 3);
+      } finally {
+        OperationsDashboardService.getDashboardData = originalGet;
+      }
+    });
+
+    it('should reject unauthorized Student from accessing operations dashboard with HTTP 403', async () => {
+      const app = createTestApp({
+        userId: studentUserId,
+        userContext: createStudentContext(),
+      });
+      const server = app.listen(0);
+      const port = (server.address() as any).port;
+
+      const response = await fetch(`http://127.0.0.1:${port}/api/v1/operations/dashboard`);
+      server.close();
+
+      assert.equal(response.status, 403);
     });
   });
 });

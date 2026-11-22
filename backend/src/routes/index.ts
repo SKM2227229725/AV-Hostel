@@ -16,6 +16,8 @@ import { uploadRouter, fileAccessRouter } from '../modules/tenants/routes/docume
 import { invoiceRouter } from '../modules/finance/routes/invoice.routes';
 import { paymentRouter } from '../modules/finance/routes/payment.routes';
 import { depositRouter } from '../modules/finance/routes/deposit.routes';
+import { complaintRouter } from '../modules/operations/routes/complaint.routes';
+import { maintenanceRouter } from '../modules/operations/routes/maintenance.routes';
 import { requireAuth } from '../middleware/auth';
 import { sendSuccess } from '../shared/response';
 
@@ -68,6 +70,10 @@ apiRouter.use('/invoices', invoiceRouter);
 apiRouter.use('/payments', paymentRouter);
 apiRouter.use('/manual-payments', paymentRouter);
 apiRouter.use('/deposits', depositRouter);
+
+// Hostel Operations, Complaints & Maintenance routes (SRS §4.5, §4.6, §4.7, §7.6 Table 23)
+apiRouter.use('/complaints', complaintRouter);
+apiRouter.use('/maintenance-tasks', maintenanceRouter);
 
 // Authentication verification endpoint (Task 0.8)
 apiRouter.get('/auth/protected', requireAuth, (req: Request, res: Response) => {
