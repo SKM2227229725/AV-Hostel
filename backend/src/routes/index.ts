@@ -8,6 +8,7 @@ import { marketplaceRouter } from '../modules/marketplace/routes/marketplace.rou
 import { savedPropertyRouter } from '../modules/marketplace/routes/saved-property.routes';
 import { enquiryRouter } from '../modules/enquiries/routes/enquiry.routes';
 import { visitRouter } from '../modules/enquiries/routes/visit.routes';
+import { bookingRouter } from '../modules/bookings/routes/booking.routes';
 import { requireAuth } from '../middleware/auth';
 import { sendSuccess } from '../shared/response';
 
@@ -42,6 +43,9 @@ apiRouter.use('/marketplace/saved-properties', savedPropertyRouter);
 // Enquiries and Visit Requests routes (SRS Table 10, Table 11, Table 22)
 apiRouter.use('/enquiries', enquiryRouter);
 apiRouter.use('/visits', visitRouter);
+
+// Bookings routes (SRS Table 10, Table 11, Table 22, Table 26)
+apiRouter.use('/bookings', bookingRouter);
 
 // Authentication verification endpoint (Task 0.8)
 apiRouter.get('/auth/protected', requireAuth, (req: Request, res: Response) => {
