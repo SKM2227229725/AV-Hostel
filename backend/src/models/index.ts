@@ -1,2 +1,1 @@
-export * from '../modules/users/models/User';
-export * from '../modules/access-control/models';
+export * from '../database/models';

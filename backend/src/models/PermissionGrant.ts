@@ -1,1 +1,1 @@
-export * from '../modules/access-control/models/PermissionGrant';
+export * from '../database/models/access-control/PermissionGrant';

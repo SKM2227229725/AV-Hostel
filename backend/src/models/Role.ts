@@ -1,1 +1,1 @@
-export * from '../modules/access-control/models/Role';
+export * from '../database/models/access-control/Role';

@@ -1,1 +1,1 @@
-export * from '../modules/access-control/models/UserRoleAssignment';
+export * from '../database/models/access-control/UserRoleAssignment';
