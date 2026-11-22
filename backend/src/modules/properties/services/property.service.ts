@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import {
   PropertyModel,
   IProperty,
+  PropertyMediaCategory,
 } from '../../../database/models/properties/Property';
 import { ROLE_KEYS, UserAuthorizationContext } from '../../../authorization/types';
 import { SanitizedProperty, PaginationInfo } from '../types';
@@ -9,7 +10,12 @@ import {
   CreatePropertyDto,
   UpdatePropertyDto,
   PropertyQueryDto,
+  AddPropertyMediaDto,
 } from '../validation/property.validation';
+import {
+  generateUploadSignature,
+  UploadSignatureResult,
+} from '../../../services/cloudinary.service';
 
 export class PropertyNotFoundError extends Error {
   constructor(message = 'Property not found.') {
@@ -22,6 +28,27 @@ export class UnauthorizedPropertyAccessError extends Error {
   constructor(message = 'Access denied: insufficient permission or scope to access this property.') {
     super(message);
     this.name = 'UnauthorizedPropertyAccessError';
+  }
+}
+
+export class InvalidPropertyWorkflowStateError extends Error {
+  constructor(message = 'Invalid property workflow state for submission.') {
+    super(message);
+    this.name = 'InvalidPropertyWorkflowStateError';
+  }
+}
+
+export class MediaNotFoundError extends Error {
+  constructor(message = 'Property media reference not found.') {
+    super(message);
+    this.name = 'MediaNotFoundError';
+  }
+}
+
+export class InvalidAssetReferenceError extends Error {
+  constructor(message = 'Invalid asset reference: assetId does not match the authorized property media path.') {
+    super(message);
+    this.name = 'InvalidAssetReferenceError';
   }
 }
 
@@ -60,8 +87,26 @@ export function sanitizeProperty(doc: IProperty): SanitizedProperty {
     description: doc.description || undefined,
     rules: doc.rules || [],
     amenities: doc.amenities || [],
+    media: (doc.media || []).map((m) => ({
+      id: m._id ? m._id.toString() : undefined,
+      assetId: m.assetId,
+      category: m.category,
+      caption: m.caption,
+      isCover: m.isCover,
+      uploadedAt: m.uploadedAt,
+    })),
     status: doc.status,
     verificationStatus: doc.verificationStatus,
+    submittedAt: doc.submittedAt,
+    publishedAt: doc.publishedAt,
+    verificationDecision: doc.verificationDecision
+      ? {
+          decision: doc.verificationDecision.decision,
+          reason: doc.verificationDecision.reason,
+          decidedBy: doc.verificationDecision.decidedBy.toString(),
+          decidedAt: doc.verificationDecision.decidedAt,
+        }
+      : undefined,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
@@ -140,8 +185,16 @@ export class PropertyService {
       // Super Admin with platform_all scope can view all properties
       // No filter restriction
     } else if (userContext.activeRole === ROLE_KEYS.PLATFORM_MANAGER) {
-      // Platform Manager with assigned_city scope
+      // Platform Manager with assigned_city scope:
+      // Derive scope strictly from trusted database-backed authorization context (userContext.activeRoleAssignment.scopeIds)
       const assignedCities = userContext.activeRoleAssignment.scopeIds || [];
+      if (assignedCities.length === 0) {
+        // Platform Manager without any assigned cities cannot see any properties
+        return {
+          properties: [],
+          pagination: { page, limit, total: 0, totalPages: 0 },
+        };
+      }
       mongoFilter.city = { $in: assignedCities };
     } else {
       // Other roles have no listing authority through this endpoint
@@ -157,7 +210,20 @@ export class PropertyService {
     }
 
     if (query.city) {
-      mongoFilter.city = query.city.trim();
+      const requestedCity = query.city.trim();
+      if (userContext.activeRole === ROLE_KEYS.PLATFORM_MANAGER) {
+        const assignedCities = userContext.activeRoleAssignment.scopeIds || [];
+        // Platform Manager cannot query cities outside assigned_city scope
+        if (!assignedCities.includes(requestedCity)) {
+          return {
+            properties: [],
+            pagination: { page, limit, total: 0, totalPages: 0 },
+          };
+        }
+        mongoFilter.city = requestedCity;
+      } else {
+        mongoFilter.city = requestedCity;
+      }
     }
 
     if (query.search) {
@@ -288,7 +354,230 @@ export class PropertyService {
     if (dto.description !== undefined) property.description = dto.description.trim();
     if (dto.rules !== undefined) property.rules = dto.rules;
     if (dto.amenities !== undefined) property.amenities = dto.amenities;
-    if (dto.status !== undefined) property.status = dto.status;
+
+    await property.save();
+    return sanitizeProperty(property);
+  }
+
+  /**
+   * Generates short-lived server-signed upload authorization parameters for Cloudinary direct upload (SRS §7.7).
+   * Restricts folder paths and access modes based on category:
+   * - image -> properties/{propertyId}/images (public)
+   * - document -> properties/{propertyId}/documents (authenticated/private)
+   */
+  public static async generateMediaUploadAuth(
+    propertyId: string,
+    category: PropertyMediaCategory,
+    userContext: UserAuthorizationContext
+  ): Promise<UploadSignatureResult> {
+    if (!Types.ObjectId.isValid(propertyId)) {
+      throw new PropertyNotFoundError();
+    }
+
+    const property = await PropertyModel.findOne({
+      _id: new Types.ObjectId(propertyId),
+      isDeleted: { $ne: true },
+    });
+
+    if (!property) {
+      throw new PropertyNotFoundError();
+    }
+
+    // Ownership check: only property owner can request upload signature for their property
+    if (
+      userContext.activeRole === ROLE_KEYS.HOSTEL_OWNER &&
+      property.ownerId.toString() !== userContext.internalUserId
+    ) {
+      throw new PropertyNotFoundError();
+    }
+
+    if (
+      userContext.activeRole !== ROLE_KEYS.HOSTEL_OWNER &&
+      userContext.activeRole !== ROLE_KEYS.SUPER_ADMIN
+    ) {
+      throw new PropertyNotFoundError();
+    }
+
+    const subfolder = category === 'document' ? 'documents' : 'images';
+    const folder = `properties/${propertyId}/${subfolder}`;
+    const accessMode = category === 'document' ? 'authenticated' : 'public';
+    const allowedFormats =
+      category === 'document'
+        ? ['pdf', 'jpg', 'jpeg', 'png']
+        : ['jpg', 'jpeg', 'png', 'webp'];
+
+    return generateUploadSignature({
+      folder,
+      resourceType: 'image', // Cloudinary treats images and PDFs under 'image' resource type (or 'auto')
+      accessMode,
+      allowedFormats,
+    });
+  }
+
+  /**
+   * Attach a new media reference to an owned property (SRS §7.4, §9).
+   */
+  public static async addMediaReference(
+    propertyId: string,
+    dto: AddPropertyMediaDto,
+    userContext: UserAuthorizationContext
+  ): Promise<SanitizedProperty> {
+    if (!Types.ObjectId.isValid(propertyId)) {
+      throw new PropertyNotFoundError();
+    }
+
+    const property = await PropertyModel.findOne({
+      _id: new Types.ObjectId(propertyId),
+      isDeleted: { $ne: true },
+    });
+
+    if (!property) {
+      throw new PropertyNotFoundError();
+    }
+
+    if (
+      userContext.activeRole === ROLE_KEYS.HOSTEL_OWNER &&
+      property.ownerId.toString() !== userContext.internalUserId
+    ) {
+      throw new PropertyNotFoundError();
+    }
+
+    if (
+      userContext.activeRole !== ROLE_KEYS.HOSTEL_OWNER &&
+      userContext.activeRole !== ROLE_KEYS.SUPER_ADMIN
+    ) {
+      throw new PropertyNotFoundError();
+    }
+
+    // Asset Path Isolation: assetId must match the designated property folder structure
+    // properties/{propertyId}/images/* or properties/{propertyId}/documents/*
+    const subfolder = dto.category === 'document' ? 'documents' : 'images';
+    const expectedPrefix = `properties/${propertyId}/${subfolder}/`;
+    const trimmedAssetId = dto.assetId.trim();
+
+    if (!trimmedAssetId.startsWith(expectedPrefix)) {
+      throw new InvalidAssetReferenceError(
+        `Asset reference '${trimmedAssetId}' does not belong to authorized path for this property and category (expected prefix: '${expectedPrefix}')`
+      );
+    }
+
+    // If marked as cover image, reset any existing cover image
+    if (dto.isCover) {
+      for (const m of property.media) {
+        m.isCover = false;
+      }
+    }
+
+    property.media.push({
+      assetId: trimmedAssetId,
+      category: dto.category,
+      caption: dto.caption?.trim(),
+      isCover: dto.isCover ?? false,
+      uploadedAt: new Date(),
+    });
+
+    await property.save();
+    return sanitizeProperty(property);
+  }
+
+  /**
+   * Remove a media reference from an owned property.
+   */
+  public static async removeMediaReference(
+    propertyId: string,
+    mediaId: string,
+    userContext: UserAuthorizationContext
+  ): Promise<SanitizedProperty> {
+    if (!Types.ObjectId.isValid(propertyId) || !Types.ObjectId.isValid(mediaId)) {
+      throw new PropertyNotFoundError();
+    }
+
+    const property = await PropertyModel.findOne({
+      _id: new Types.ObjectId(propertyId),
+      isDeleted: { $ne: true },
+    });
+
+    if (!property) {
+      throw new PropertyNotFoundError();
+    }
+
+    if (
+      userContext.activeRole === ROLE_KEYS.HOSTEL_OWNER &&
+      property.ownerId.toString() !== userContext.internalUserId
+    ) {
+      throw new PropertyNotFoundError();
+    }
+
+    if (
+      userContext.activeRole !== ROLE_KEYS.HOSTEL_OWNER &&
+      userContext.activeRole !== ROLE_KEYS.SUPER_ADMIN
+    ) {
+      throw new PropertyNotFoundError();
+    }
+
+    const initialLength = property.media.length;
+    property.media = property.media.filter(
+      (m) => m._id && m._id.toString() !== mediaId
+    );
+
+    if (property.media.length === initialLength) {
+      throw new MediaNotFoundError();
+    }
+
+    await property.save();
+    return sanitizeProperty(property);
+  }
+
+  /**
+   * Submit an eligible property for verification (SRS §4.4, §4.7, §7.4).
+   * Valid transition: draft (or unverified) -> submitted.
+   * If already submitted, returns existing submitted property idempotently without creating duplicate workflow actions.
+   */
+  public static async submitPropertyForVerification(
+    propertyId: string,
+    userContext: UserAuthorizationContext
+  ): Promise<SanitizedProperty> {
+    if (!Types.ObjectId.isValid(propertyId)) {
+      throw new PropertyNotFoundError();
+    }
+
+    const property = await PropertyModel.findOne({
+      _id: new Types.ObjectId(propertyId),
+      isDeleted: { $ne: true },
+    });
+
+    if (!property) {
+      throw new PropertyNotFoundError();
+    }
+
+    if (
+      userContext.activeRole === ROLE_KEYS.HOSTEL_OWNER &&
+      property.ownerId.toString() !== userContext.internalUserId
+    ) {
+      throw new PropertyNotFoundError();
+    }
+
+    if (
+      userContext.activeRole !== ROLE_KEYS.HOSTEL_OWNER &&
+      userContext.activeRole !== ROLE_KEYS.SUPER_ADMIN
+    ) {
+      throw new PropertyNotFoundError();
+    }
+
+    // Check workflow state: SRS §4.7 allows transition from draft / unverified to submitted
+    if (property.verificationStatus === 'submitted') {
+      // Idempotent: already submitted
+      return sanitizeProperty(property);
+    }
+
+    if (property.verificationStatus !== 'unverified') {
+      throw new InvalidPropertyWorkflowStateError(
+        `Property cannot be submitted for verification from current state: ${property.verificationStatus}`
+      );
+    }
+
+    property.verificationStatus = 'submitted';
+    property.submittedAt = new Date();
 
     await property.save();
     return sanitizeProperty(property);

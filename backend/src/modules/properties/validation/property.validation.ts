@@ -131,11 +131,6 @@ export const updatePropertySchema = z
       .array(z.string().trim().max(100, 'Amenity name cannot exceed 100 characters'))
       .max(100, 'Cannot exceed 100 amenities')
       .optional(),
-    status: z
-      .enum(['draft', 'active', 'inactive', 'archived'], {
-        errorMap: () => ({ message: "status must be 'draft', 'active', 'inactive', or 'archived'" }),
-      })
-      .optional(),
   })
   .strict({ message: 'Request contains unrecognized or forbidden fields' })
   .refine(
@@ -144,6 +139,52 @@ export const updatePropertySchema = z
   );
 
 export type UpdatePropertyDto = z.infer<typeof updatePropertySchema>;
+
+export const propertyMediaParamSchema = z
+  .object({
+    propertyId: z
+      .string({ required_error: 'Property ID parameter is required' })
+      .trim()
+      .regex(OBJECT_ID_REGEX, 'Invalid property ID format: must be a 24-character hexadecimal ObjectId'),
+    mediaId: z
+      .string({ required_error: 'Media ID parameter is required' })
+      .trim()
+      .regex(OBJECT_ID_REGEX, 'Invalid media ID format: must be a 24-character hexadecimal ObjectId'),
+  })
+  .strict();
+
+export type PropertyMediaParamDto = z.infer<typeof propertyMediaParamSchema>;
+
+export const propertyUploadAuthSchema = z
+  .object({
+    category: z.enum(['image', 'document'], {
+      errorMap: () => ({ message: "category must be either 'image' or 'document'" }),
+    }),
+  })
+  .strict({ message: 'Request contains unrecognized or forbidden fields' });
+
+export type PropertyUploadAuthDto = z.infer<typeof propertyUploadAuthSchema>;
+
+export const addPropertyMediaSchema = z
+  .object({
+    assetId: z
+      .string({ required_error: 'assetId is required' })
+      .trim()
+      .min(1, 'assetId cannot be empty')
+      .max(255, 'assetId cannot exceed 255 characters'),
+    category: z.enum(['image', 'document'], {
+      errorMap: () => ({ message: "category must be either 'image' or 'document'" }),
+    }),
+    caption: z
+      .string()
+      .trim()
+      .max(200, 'Caption cannot exceed 200 characters')
+      .optional(),
+    isCover: z.boolean().optional(),
+  })
+  .strict({ message: 'Request contains unrecognized or forbidden fields' });
+
+export type AddPropertyMediaDto = z.infer<typeof addPropertyMediaSchema>;
 
 export const propertyQuerySchema = z
   .object({

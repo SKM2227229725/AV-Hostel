@@ -3,7 +3,31 @@ import { Schema, model, Document, Model, Types } from 'mongoose';
 export type PropertyType = 'hostel' | 'pg' | 'apartment' | 'co_living';
 export type GenderCategory = 'boys' | 'girls' | 'coed';
 export type PropertyStatus = 'draft' | 'active' | 'inactive' | 'archived';
-export type PropertyVerificationStatus = 'unverified' | 'pending' | 'verified' | 'rejected';
+export type PropertyVerificationStatus =
+  | 'unverified'
+  | 'submitted'
+  | 'under_review'
+  | 'changes_requested'
+  | 'verified'
+  | 'rejected';
+
+export type PropertyMediaCategory = 'image' | 'document';
+
+export interface IPropertyDecision {
+  decision: 'approve' | 'reject' | 'request_changes';
+  reason?: string;
+  decidedBy: Types.ObjectId; // User ID of reviewer
+  decidedAt: Date;
+}
+
+export interface IPropertyMedia {
+  _id?: Types.ObjectId;
+  assetId: string; // Cloudinary publicId / asset reference
+  category: PropertyMediaCategory;
+  caption?: string;
+  isCover?: boolean;
+  uploadedAt: Date;
+}
 
 export interface IGeoPoint {
   type: 'Point';
@@ -23,8 +47,12 @@ export interface IProperty extends Document {
   description?: string;
   rules: string[];
   amenities: string[];
+  media: IPropertyMedia[];
   status: PropertyStatus;
   verificationStatus: PropertyVerificationStatus;
+  submittedAt?: Date;
+  publishedAt?: Date;
+  verificationDecision?: IPropertyDecision;
   isDeleted: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -122,6 +150,40 @@ const propertySchema = new Schema<IProperty>(
       type: [String],
       default: [],
     },
+    media: {
+      type: [
+        new Schema<IPropertyMedia>(
+          {
+            assetId: {
+              type: String,
+              required: true,
+              trim: true,
+            },
+            category: {
+              type: String,
+              required: true,
+              enum: ['image', 'document'],
+              default: 'image',
+            },
+            caption: {
+              type: String,
+              trim: true,
+              maxlength: 200,
+            },
+            isCover: {
+              type: Boolean,
+              default: false,
+            },
+            uploadedAt: {
+              type: Date,
+              default: Date.now,
+            },
+          },
+          { _id: true }
+        ),
+      ],
+      default: [],
+    },
     status: {
       type: String,
       required: true,
@@ -132,9 +194,40 @@ const propertySchema = new Schema<IProperty>(
     verificationStatus: {
       type: String,
       required: true,
-      enum: ['unverified', 'pending', 'verified', 'rejected'],
+      enum: [
+        'unverified',
+        'submitted',
+        'under_review',
+        'changes_requested',
+        'verified',
+        'rejected',
+      ],
       default: 'unverified',
       index: true,
+    },
+    submittedAt: {
+      type: Date,
+    },
+    publishedAt: {
+      type: Date,
+    },
+    verificationDecision: {
+      decision: {
+        type: String,
+        enum: ['approve', 'reject', 'request_changes'],
+      },
+      reason: {
+        type: String,
+        trim: true,
+        maxlength: 1000,
+      },
+      decidedBy: {
+        type: Schema.Types.ObjectId,
+        ref: 'User',
+      },
+      decidedAt: {
+        type: Date,
+      },
     },
     isDeleted: {
       type: Boolean,
@@ -152,6 +245,7 @@ const propertySchema = new Schema<IProperty>(
 propertySchema.index({ city: 1, locality: 1 });
 propertySchema.index({ ownerId: 1, status: 1 });
 propertySchema.index({ city: 1, status: 1, verificationStatus: 1 });
+propertySchema.index({ status: 1, verificationStatus: 1, city: 1 });
 
 export const PropertyModel: Model<IProperty> = model<IProperty>(
   'Property',

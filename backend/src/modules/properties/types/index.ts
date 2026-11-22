@@ -3,8 +3,26 @@ import {
   GenderCategory,
   PropertyStatus,
   PropertyVerificationStatus,
+  PropertyMediaCategory,
+  IPropertyMedia,
   IGeoPoint,
 } from '../../../database/models/properties/Property';
+
+export interface SanitizedPropertyDecision {
+  decision: 'approve' | 'reject' | 'request_changes';
+  reason?: string;
+  decidedBy: string;
+  decidedAt: Date;
+}
+
+export interface SanitizedPropertyMedia {
+  id?: string;
+  assetId: string;
+  category: PropertyMediaCategory;
+  caption?: string;
+  isCover?: boolean;
+  uploadedAt: Date;
+}
 
 export interface SanitizedProperty {
   id: string;
@@ -20,11 +38,17 @@ export interface SanitizedProperty {
   description?: string;
   rules: string[];
   amenities: string[];
+  media: SanitizedPropertyMedia[];
   status: PropertyStatus;
   verificationStatus: PropertyVerificationStatus;
+  submittedAt?: Date;
+  publishedAt?: Date;
+  verificationDecision?: SanitizedPropertyDecision;
   createdAt: Date;
   updatedAt: Date;
 }
+
+export * from './listing.types';
 
 export interface PaginationInfo {
   page: number;
