@@ -9,7 +9,7 @@ import {
   UserNotProvisionedError,
 } from './service';
 import { evaluateAuthorization } from './evaluator';
-import { ResourceContext, ScopeType } from './types';
+import { ResourceContext, ScopeType, RoleKey } from './types';
 
 /**
  * Middleware that loads the authoritative AV-Hostel authorization context from MongoDB.
@@ -22,6 +22,12 @@ export async function loadUserContextMiddleware(
 ): Promise<void> {
   if (!req.auth || !req.auth.userId) {
     sendError(res, 'UNAUTHORIZED', 'Authentication required before loading user context.', 401);
+    return;
+  }
+
+  // If user context is already attached to request, proceed
+  if (req.userContext) {
+    next();
     return;
   }
 
@@ -146,3 +152,64 @@ export function requirePermission(
     next();
   };
 }
+
+/**
+ * Reusable authorization middleware that enforces active role requirement.
+ */
+export function requireRole(allowedRoles: RoleKey | RoleKey[]) {
+  const roles = Array.isArray(allowedRoles) ? allowedRoles : [allowedRoles];
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (!req.userContext) {
+      sendError(res, 'UNAUTHORIZED', 'Authentication and authorization context required.', 401);
+      return;
+    }
+
+    if (req.userContext.userStatus !== 'active') {
+      sendError(res, 'USER_INACTIVE', `User account is ${req.userContext.userStatus}. Access denied.`, 403);
+      return;
+    }
+
+    if (!roles.includes(req.userContext.activeRole)) {
+      sendError(
+        res,
+        'FORBIDDEN',
+        `Access denied: requires active role ${roles.join(' or ')}. Current active role: ${req.userContext.activeRole}`,
+        403
+      );
+      return;
+    }
+
+    next();
+  };
+}
+
+/**
+ * Reusable authorization middleware that strictly requires active Super Admin role with platform_all scope.
+ */
+export function requireSuperAdmin(req: Request, res: Response, next: NextFunction): void {
+  if (!req.userContext) {
+    sendError(res, 'UNAUTHORIZED', 'Authentication and authorization context required.', 401);
+    return;
+  }
+
+  if (req.userContext.userStatus !== 'active') {
+    sendError(res, 'USER_INACTIVE', `User account is ${req.userContext.userStatus}. Access denied.`, 403);
+    return;
+  }
+
+  if (
+    req.userContext.activeRole !== 'super_admin' ||
+    req.userContext.activeRoleAssignment.scopeType !== 'platform_all'
+  ) {
+    sendError(
+      res,
+      'FORBIDDEN',
+      'Access denied: Super Admin authorization with platform_all scope is required.',
+      403
+    );
+    return;
+  }
+
+  next();
+}
+

@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { meRouter } from '../modules/users/routes/me.routes';
+import { adminRouter } from '../modules/admin/routes/admin.routes';
 import { requireAuth } from '../middleware/auth';
 import { sendSuccess } from '../shared/response';
 
@@ -11,6 +12,9 @@ export const apiRouter = Router();
 
 // Current user, workspace & profile feature routes (SRS §6.1, §7.2)
 apiRouter.use('/me', meRouter);
+
+// Super Admin user & platform manager administration routes (SRS §6.2, §7.3)
+apiRouter.use('/admin', adminRouter);
 
 // Authentication verification endpoint (Task 0.8)
 apiRouter.get('/auth/protected', requireAuth, (req: Request, res: Response) => {
