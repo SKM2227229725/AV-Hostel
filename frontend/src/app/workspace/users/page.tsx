@@ -6,7 +6,9 @@ import { AppShell } from '../../../components/shell/AppShell';
 import { useWorkspace } from '../../../hooks/useWorkspace';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { adminApi } from '../../../lib/admin-api';
+import { propertyApi } from '../../../lib/property-api';
 import { AdminUserListItem } from '../../../types/admin';
+import { Property } from '../../../types/property';
 import { RoleKey, ROLE_KEYS } from '../../../types/auth';
 import { Card } from '../../../design-system/Card';
 import { Badge } from '../../../design-system/Badge';
@@ -40,6 +42,22 @@ export default function UsersDirectoryPage() {
   const [newRoleKey, setNewRoleKey] = useState<RoleKey>(ROLE_KEYS.PLATFORM_MANAGER);
   const [newRoleScopeIds, setNewRoleScopeIds] = useState('Bengaluru');
   const [isUpdatingRole, setIsUpdatingRole] = useState(false);
+  const [availableProperties, setAvailableProperties] = useState<Property[]>([]);
+
+  useEffect(() => {
+    async function loadProperties() {
+      try {
+        const token = await getToken();
+        if (token && isSuperAdmin) {
+          const props = await propertyApi.listProperties(token, { limit: 50 }, ROLE_KEYS.SUPER_ADMIN);
+          setAvailableProperties(Array.isArray(props) ? props : []);
+        }
+      } catch (err) {
+        console.warn('Could not load properties for role assignment:', err);
+      }
+    }
+    void loadProperties();
+  }, [getToken, isSuperAdmin]);
 
   const fetchUsers = useCallback(async () => {
     if (!isSuperAdmin) return;
@@ -544,7 +562,17 @@ export default function UsersDirectoryPage() {
                               {a.roleName || a.roleKey}
                             </span>
                             <span className="text-[10px] text-[#5A7184] font-mono">
-                              Scope: {a.scopeType} {a.scopeIds && a.scopeIds.length > 0 ? `(${a.scopeIds.join(', ')})` : ''}
+                              Scope: {a.scopeType}{' '}
+                              {a.scopeIds && a.scopeIds.length > 0
+                                ? `(${a.scopeIds
+                                    .map((id) => {
+                                      const matched = availableProperties.find(
+                                        (p) => (p.id || (p as unknown as { _id?: string })._id) === id
+                                      );
+                                      return matched ? `${matched.name} [${id}]` : id;
+                                    })
+                                    .join(', ')})`
+                                : ''}
                             </span>
                           </div>
 
@@ -579,7 +607,21 @@ export default function UsersDirectoryPage() {
                   <select
                     id="new-role-select"
                     value={newRoleKey}
-                    onChange={(e) => setNewRoleKey(e.target.value as RoleKey)}
+                    onChange={(e) => {
+                      const val = e.target.value as RoleKey;
+                      setNewRoleKey(val);
+                      if (val === ROLE_KEYS.PLATFORM_MANAGER) {
+                        setNewRoleScopeIds('Bengaluru');
+                      } else if (val === ROLE_KEYS.PROPERTY_MANAGER_WARDEN || val === ROLE_KEYS.HOSTEL_OWNER) {
+                        const firstId =
+                          availableProperties[0]?.id ||
+                          (availableProperties[0] as unknown as { _id?: string })?._id ||
+                          '';
+                        setNewRoleScopeIds(firstId);
+                      } else {
+                        setNewRoleScopeIds('');
+                      }
+                    }}
                     className="w-full px-3 py-2 text-xs rounded-lg border border-[#D8E3EF] bg-white text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-[#1769AA]"
                   >
                     <option value={ROLE_KEYS.PLATFORM_MANAGER}>Platform Manager / Sub-Super Admin</option>
@@ -607,21 +649,47 @@ export default function UsersDirectoryPage() {
                 )}
 
                 {(newRoleKey === ROLE_KEYS.PROPERTY_MANAGER_WARDEN || newRoleKey === ROLE_KEYS.HOSTEL_OWNER) && (
-                  <div>
-                    <label htmlFor="assigned-properties-input" className="block text-[10px] font-semibold text-[#5A7184] mb-1">
-                      Assigned Property IDs (Comma-separated)
-                    </label>
-                    <input
-                      id="assigned-properties-input"
-                      type="text"
-                      value={newRoleScopeIds}
-                      onChange={(e) => setNewRoleScopeIds(e.target.value)}
-                      placeholder="e.g. 6b0487d327e5dd32f46f0d3c"
-                      className="w-full px-3 py-2 text-xs rounded-lg border border-[#D8E3EF] bg-white text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-[#1769AA]"
-                    />
-                    <p className="text-[10px] text-[#5A7184] mt-1">
-                      Enter the property ID(s) this warden or owner is assigned to operate.
-                    </p>
+                  <div className="space-y-2">
+                    {availableProperties.length > 0 && (
+                      <div>
+                        <label htmlFor="assigned-property-select" className="block text-[10px] font-semibold text-[#5A7184] mb-1">
+                          Select Hostel / Property
+                        </label>
+                        <select
+                          id="assigned-property-select"
+                          value={newRoleScopeIds}
+                          onChange={(e) => setNewRoleScopeIds(e.target.value)}
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-[#D8E3EF] bg-white text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-[#1769AA]"
+                        >
+                          <option value="">-- Select an Existing Hostel --</option>
+                          {availableProperties.map((p) => {
+                            const pid = p.id || (p as unknown as { _id?: string })._id;
+                            return (
+                              <option key={pid} value={pid}>
+                                {p.name} ({p.locality ? `${p.locality}, ` : ''}{p.city || 'City'})
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </div>
+                    )}
+
+                    <div>
+                      <label htmlFor="assigned-properties-input" className="block text-[10px] font-semibold text-[#5A7184] mb-1">
+                        Assigned Property IDs (Comma-separated)
+                      </label>
+                      <input
+                        id="assigned-properties-input"
+                        type="text"
+                        value={newRoleScopeIds}
+                        onChange={(e) => setNewRoleScopeIds(e.target.value)}
+                        placeholder="e.g. 6b0487d327e5dd32f46f0d3c"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-[#D8E3EF] bg-white text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-[#1769AA]"
+                      />
+                      <p className="text-[10px] text-[#5A7184] mt-1">
+                        Pick a hostel from the dropdown above or enter MongoDB Property IDs manually.
+                      </p>
+                    </div>
                   </div>
                 )}
 
