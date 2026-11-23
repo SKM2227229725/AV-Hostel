@@ -3,7 +3,7 @@
  * Aligned with backend /api/v1/support-tickets endpoints (SRS §13.1, Table 8, Table 14).
  */
 
-import { apiFetch, ApiError } from './api-client';
+import { apiFetch, API_BASE_URL, ApiError } from './api-client';
 import {
   SanitizedSupportTicket,
   CreateSupportTicketPayload,
@@ -11,8 +11,6 @@ import {
   SupportTicketQueryOptions,
   SupportTicketListResponse,
 } from '../types/support';
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000';
 
 export const supportApi = {
   /**

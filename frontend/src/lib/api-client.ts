@@ -33,8 +33,18 @@ export interface ApiFetchOptions extends RequestInit {
   activeRole?: RoleKey | string | null;
 }
 
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5001';
+export const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5001'
+).replace(/\/+$/, '');
+
+export function buildApiUrl(endpoint: string): string {
+  if (endpoint.startsWith('http://') || endpoint.startsWith('https://')) {
+    return endpoint;
+  }
+  const cleanBase = API_BASE_URL.replace(/\/+$/, '');
+  const cleanPath = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  return `${cleanBase}${cleanPath}`;
+}
 
 /**
  * Underlying fetch transport with envelope unwrapping and error translation.
@@ -45,9 +55,7 @@ export async function apiFetch<T>(
 ): Promise<T> {
   const { token, activeRole, headers = {}, ...restOptions } = options;
 
-  const url = endpoint.startsWith('http')
-    ? endpoint
-    : `${API_BASE_URL}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+  const url = buildApiUrl(endpoint);
 
   const requestHeaders: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -116,9 +124,7 @@ export async function apiFetchEnvelope<T>(
 ): Promise<ApiEnvelope<T>> {
   const { token, activeRole, headers = {}, ...restOptions } = options;
 
-  const url = endpoint.startsWith('http')
-    ? endpoint
-    : `${API_BASE_URL}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+  const url = buildApiUrl(endpoint);
 
   const requestHeaders: Record<string, string> = {
     'Content-Type': 'application/json',

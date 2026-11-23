@@ -3,7 +3,7 @@
  * Aligned with backend /api/v1/visitors endpoints (SRS §6.6, §7.6 Table 23).
  */
 
-import { apiFetch, ApiError } from './api-client';
+import { apiFetch, API_BASE_URL, ApiError } from './api-client';
 import {
   SanitizedVisitor,
   CreateVisitorPayload,
@@ -11,8 +11,6 @@ import {
   VisitorQueryOptions,
   VisitorListResponse,
 } from '../types/visitor';
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000';
 
 export const visitorApi = {
   /**

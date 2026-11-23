@@ -3,7 +3,7 @@
  * Aligned with backend /api/v1/notices endpoints (SRS §6.6, §7.6 Table 23).
  */
 
-import { apiFetch, ApiError } from './api-client';
+import { apiFetch, API_BASE_URL, ApiError } from './api-client';
 import {
   SanitizedNotice,
   CreateNoticePayload,
@@ -11,8 +11,6 @@ import {
   NoticeQueryOptions,
   NoticeListResponse,
 } from '../types/notice';
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000';
 
 export const noticeApi = {
   /**

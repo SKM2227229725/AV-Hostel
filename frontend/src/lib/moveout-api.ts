@@ -3,7 +3,7 @@
  * Aligned with backend /api/v1/move-out-requests endpoints (SRS §7.6 Table 23, §9.0).
  */
 
-import { apiFetch, ApiError } from './api-client';
+import { apiFetch, API_BASE_URL, ApiError } from './api-client';
 import {
   SanitizedMoveOutRequest,
   CreateMoveOutRequestPayload,
@@ -11,8 +11,6 @@ import {
   MoveOutRequestQueryOptions,
   MoveOutRequestListResponse,
 } from '../types/moveout';
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000';
 
 export const moveOutApi = {
   /**

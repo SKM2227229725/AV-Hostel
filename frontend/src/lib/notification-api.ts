@@ -3,15 +3,13 @@
  * Aligned with backend /api/v1/notifications endpoints (SRS §13.2, Table 12, Table 19).
  */
 
-import { apiFetch, ApiError } from './api-client';
+import { apiFetch, API_BASE_URL, ApiError } from './api-client';
 import {
   SanitizedNotification,
   NotificationQueryOptions,
   NotificationListResponse,
   UnreadCountResponse,
 } from '../types/notification';
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000';
 
 export const notificationApi = {
   /**

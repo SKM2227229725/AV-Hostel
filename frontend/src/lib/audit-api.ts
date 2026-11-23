@@ -3,14 +3,12 @@
  * Aligned with backend /api/v1/audit-logs endpoints (SRS §13.3, Table 20).
  */
 
-import { apiFetch, ApiError } from './api-client';
+import { apiFetch, API_BASE_URL, ApiError } from './api-client';
 import {
   SanitizedAuditLog,
   AuditLogQueryOptions,
   AuditLogListResponse,
 } from '../types/audit';
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:5000';
 
 export const auditApi = {
   /**

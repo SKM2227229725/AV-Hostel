@@ -3,7 +3,7 @@
  * Aligned with backend /api/v1/marketplace and /api/v1/saved-properties endpoints (SRS §6.5, §7.5).
  */
 
-import { apiFetch, apiFetchEnvelope, API_BASE_URL, ApiError } from './api-client';
+import { apiFetch, apiFetchEnvelope, API_BASE_URL, buildApiUrl, ApiError } from './api-client';
 import {
   MarketplaceListResponse,
   MarketplacePropertyDetail,
@@ -44,9 +44,7 @@ export const marketplaceApi = {
 
     const qs = params.toString();
     const endpoint = `/api/v1/marketplace/properties${qs ? `?${qs}` : ''}`;
-    const url = endpoint.startsWith('http')
-      ? endpoint
-      : `${API_BASE_URL}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+    const url = buildApiUrl(endpoint);
 
     let res: Response;
     try {
