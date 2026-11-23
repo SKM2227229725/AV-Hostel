@@ -606,6 +606,25 @@ export default function UsersDirectoryPage() {
                   </div>
                 )}
 
+                {(newRoleKey === ROLE_KEYS.PROPERTY_MANAGER_WARDEN || newRoleKey === ROLE_KEYS.HOSTEL_OWNER) && (
+                  <div>
+                    <label htmlFor="assigned-properties-input" className="block text-[10px] font-semibold text-[#5A7184] mb-1">
+                      Assigned Property IDs (Comma-separated)
+                    </label>
+                    <input
+                      id="assigned-properties-input"
+                      type="text"
+                      value={newRoleScopeIds}
+                      onChange={(e) => setNewRoleScopeIds(e.target.value)}
+                      placeholder="e.g. 6b0487d327e5dd32f46f0d3c"
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-[#D8E3EF] bg-white text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-[#1769AA]"
+                    />
+                    <p className="text-[10px] text-[#5A7184] mt-1">
+                      Enter the property ID(s) this warden or owner is assigned to operate.
+                    </p>
+                  </div>
+                )}
+
                 <div className="flex justify-end gap-2 pt-2">
                   <Button
                     type="button"
