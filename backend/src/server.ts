@@ -66,4 +66,9 @@ async function startServer(): Promise<void> {
   });
 }
 
-void startServer();
+// Only start the HTTP listener if not running in a serverless environment (e.g. Vercel)
+if (!process.env.VERCEL) {
+  void startServer();
+}
+
+export default app;
