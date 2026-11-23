@@ -3,7 +3,7 @@
  * Aligned with backend /api/v1/marketplace and /api/v1/saved-properties endpoints (SRS §6.5, §7.5).
  */
 
-import { apiFetch, API_BASE_URL, ApiError } from './api-client';
+import { apiFetch, apiFetchEnvelope, API_BASE_URL, ApiError } from './api-client';
 import {
   MarketplaceListResponse,
   MarketplacePropertyDetail,
@@ -11,6 +11,8 @@ import {
   MarketplacePagination,
   MarketplaceQueryOptions,
   SavedPropertiesListResponse,
+  SavedPropertyItem,
+  MarketplacePaginationInfo,
 } from '../types/marketplace';
 import { ROLE_KEYS } from '../types/auth';
 
@@ -171,11 +173,26 @@ export const marketplaceApi = {
     activeRole: string = ROLE_KEYS.STUDENT_TENANT
   ): Promise<SavedPropertiesListResponse> {
     const params = new URLSearchParams({ page: String(page), limit: String(limit) });
-    return apiFetch<SavedPropertiesListResponse>(`/api/v1/saved-properties?${params.toString()}`, {
+    const env = await apiFetchEnvelope<SavedPropertyItem[]>(`/api/v1/saved-properties?${params.toString()}`, {
       method: 'GET',
       token,
       activeRole,
     });
+
+    const savedProperties = Array.isArray(env.data)
+      ? env.data
+      : Array.isArray((env.data as any)?.savedProperties)
+      ? (env.data as any).savedProperties
+      : [];
+
+    const pagination = (env.meta?.pagination || (env.data as any)?.pagination || {
+      page,
+      limit,
+      total: savedProperties.length,
+      totalPages: Math.ceil(savedProperties.length / limit) || 1,
+    }) as MarketplacePaginationInfo;
+
+    return { savedProperties, pagination };
   },
 };
 

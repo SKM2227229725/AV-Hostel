@@ -62,10 +62,17 @@ export default function EditPropertyPage() {
 
   // Media addition state
   const [isAddingMedia, setIsAddingMedia] = useState(false);
+  const [uploadMode, setUploadMode] = useState<'file' | 'manual'>('file');
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [filePreview, setFilePreview] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<string>('');
+  const [isDragging, setIsDragging] = useState(false);
   const [mediaAssetId, setMediaAssetId] = useState('');
   const [mediaCategory, setMediaCategory] = useState<PropertyMediaCategory>('image');
   const [mediaCaption, setMediaCaption] = useState('');
   const [isCover, setIsCover] = useState(false);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const loadProperty = useCallback(async () => {
     if (!propertyId) return;
@@ -170,37 +177,179 @@ export default function EditPropertyPage() {
     }
   };
 
-  const handleAddMedia = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!mediaAssetId.trim()) {
-      setError('Asset ID / media reference is required.');
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.size > 10 * 1024 * 1024) {
+      setError('File size exceeds the 10MB limit.');
       return;
     }
 
-    setIsSaving(true);
+    setSelectedFile(file);
+    if (!mediaCaption) {
+      setMediaCaption(file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' '));
+    }
+    if (file.type.startsWith('image/')) {
+      const url = URL.createObjectURL(file);
+      setFilePreview(url);
+    } else {
+      setFilePreview(null);
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (!file) return;
+
+    if (file.size > 10 * 1024 * 1024) {
+      setError('File size exceeds the 10MB limit.');
+      return;
+    }
+
+    setSelectedFile(file);
+    if (!mediaCaption) {
+      setMediaCaption(file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' '));
+    }
+    if (file.type.startsWith('image/')) {
+      const url = URL.createObjectURL(file);
+      setFilePreview(url);
+    } else {
+      setFilePreview(null);
+    }
+  };
+
+  const handleClearSelectedFile = () => {
+    setSelectedFile(null);
+    setFilePreview(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const handleAddMedia = async (e: React.FormEvent) => {
+    e.preventDefault();
     setError(null);
+    setSuccessMessage(null);
+
+    // Mode A: Manual Asset ID attachment
+    if (uploadMode === 'manual') {
+      if (!mediaAssetId.trim()) {
+        setError('Asset ID / media reference is required.');
+        return;
+      }
+
+      setIsSaving(true);
+      try {
+        const token = await getToken();
+        if (!token) throw new Error('Authentication session required.');
+
+        const res = await propertyApi.addMedia(token, propertyId, {
+          assetId: mediaAssetId.trim(),
+          category: mediaCategory,
+          caption: mediaCaption.trim() || undefined,
+          isCover,
+        });
+
+        setProperty(res.property);
+        setIsAddingMedia(false);
+        setMediaAssetId('');
+        setMediaCaption('');
+        setIsCover(false);
+        setSuccessMessage('Media reference attached successfully.');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to attach media.');
+      } finally {
+        setIsSaving(false);
+      }
+      return;
+    }
+
+    // Mode B: Direct File Upload stored via Cloudinary
+    if (!selectedFile) {
+      setError('Please select or drag an image file to upload.');
+      return;
+    }
+
+    setIsUploading(true);
+    setUploadStatus('Requesting secure Cloudinary authorization...');
 
     try {
       const token = await getToken();
       if (!token) throw new Error('Authentication session required.');
 
+      // 1. Fetch short-lived signed upload parameters from backend
+      const authRes = await propertyApi.getMediaUploadAuth(token, propertyId, mediaCategory);
+      const auth = authRes.uploadAuth;
+
+      setUploadStatus('Uploading file to Cloudinary storage...');
+
+      // 2. Direct upload to Cloudinary API using signature
+      const formData = new FormData();
+      formData.append('file', selectedFile);
+      formData.append('api_key', auth.apiKey);
+      formData.append('timestamp', String(auth.timestamp));
+      formData.append('signature', auth.signature);
+      formData.append('folder', auth.folder);
+
+      const authObj = auth as unknown as Record<string, unknown>;
+      if (authObj.accessMode === 'authenticated') {
+        formData.append('type', 'authenticated');
+      }
+      if (authObj.allowedFormats) {
+        formData.append('allowed_formats', String(authObj.allowedFormats));
+      }
+      if (authObj.publicId) {
+        formData.append('public_id', String(authObj.publicId));
+      }
+
+      const cloudinaryUploadUrl = `https://api.cloudinary.com/v1_1/${auth.cloudName}/image/upload`;
+      const cloudRes = await fetch(cloudinaryUploadUrl, {
+        method: 'POST',
+        body: formData,
+      });
+
+      if (!cloudRes.ok) {
+        const errJson = await cloudRes.json().catch(() => ({}));
+        throw new Error(errJson.error?.message || `Cloudinary upload failed with status ${cloudRes.status}`);
+      }
+
+      const cloudData = await cloudRes.json();
+      const uploadedPublicId = cloudData.public_id;
+
+      setUploadStatus('Attaching uploaded media to property...');
+
+      // 3. Attach verified Cloudinary asset reference to property record
       const res = await propertyApi.addMedia(token, propertyId, {
-        assetId: mediaAssetId.trim(),
+        assetId: uploadedPublicId,
         category: mediaCategory,
-        caption: mediaCaption.trim() || undefined,
+        caption: mediaCaption.trim() || selectedFile.name.replace(/\.[^/.]+$/, ''),
         isCover,
       });
 
       setProperty(res.property);
       setIsAddingMedia(false);
-      setMediaAssetId('');
+      handleClearSelectedFile();
       setMediaCaption('');
       setIsCover(false);
-      setSuccessMessage('Media reference attached successfully.');
+      setSuccessMessage('Photo successfully uploaded to Cloudinary and attached to property!');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to attach media.');
+      setError(err instanceof Error ? err.message : 'Failed to upload photo to Cloudinary.');
     } finally {
-      setIsSaving(false);
+      setIsUploading(false);
+      setUploadStatus('');
     }
   };
 
@@ -435,8 +584,25 @@ export default function EditPropertyPage() {
                     maxLength={100}
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
+                    list="city-suggestions-edit"
                     className="w-full text-sm px-4 py-2.5 rounded-xl border border-[#D8E3EF] bg-[#F5F9FD] focus:bg-white focus:outline-none focus:border-[#1769AA] text-[#0B1F3A]"
                   />
+                  <datalist id="city-suggestions-edit">
+                    <option value="Bengaluru" />
+                    <option value="Delhi" />
+                    <option value="Mumbai" />
+                    <option value="Pune" />
+                    <option value="Chennai" />
+                    <option value="Hyderabad" />
+                    <option value="Kolkata" />
+                    <option value="Noida" />
+                    <option value="Gurugram" />
+                    <option value="Jaipur" />
+                    <option value="Kota" />
+                    <option value="Dehradun" />
+                    <option value="Indore" />
+                    <option value="Ahmedabad" />
+                  </datalist>
                 </div>
               </div>
             </Card>
@@ -570,80 +736,258 @@ export default function EditPropertyPage() {
               </div>
 
               {isAddingMedia && (
-                <div className="p-4 bg-[#F5F9FD] border border-[#1769AA]/20 rounded-2xl space-y-4">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#1769AA]">
-                    Attach Property Media Asset
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
-                        Asset ID / Public ID <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={mediaAssetId}
-                        onChange={(e) => setMediaAssetId(e.target.value)}
-                        placeholder="e.g. properties/hostel_front_view"
-                        className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A]"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
-                        Caption
-                      </label>
-                      <input
-                        type="text"
-                        value={mediaCaption}
-                        onChange={(e) => setMediaCaption(e.target.value)}
-                        placeholder="e.g. Spacious Double Sharing Room"
-                        className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A]"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
-                        Category
-                      </label>
-                      <select
-                        value={mediaCategory}
-                        onChange={(e) => setMediaCategory(e.target.value as PropertyMediaCategory)}
-                        className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A]"
+                <div className="p-5 bg-[#F5F9FD] border border-[#1769AA]/25 rounded-2xl space-y-5 shadow-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#D8E3EF] pb-3">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#1769AA] flex items-center gap-2">
+                      <span>📸</span> Upload & Attach Property Media
+                    </h3>
+                    <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-[#D8E3EF]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUploadMode('file');
+                          setError(null);
+                        }}
+                        className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg transition-all ${
+                          uploadMode === 'file'
+                            ? 'bg-[#1769AA] text-white shadow-xs'
+                            : 'text-[#5A7184] hover:text-[#0B1F3A]'
+                        }`}
                       >
-                        <option value="image">Showcase Image</option>
-                        <option value="document">Floor Plan / Document</option>
-                      </select>
-                    </div>
-
-                    <div className="flex items-center gap-2 pt-6">
-                      <input
-                        type="checkbox"
-                        id="isCoverCheckbox"
-                        checked={isCover}
-                        onChange={(e) => setIsCover(e.target.checked)}
-                        className="rounded text-[#1769AA] focus:ring-[#1769AA]"
-                      />
-                      <label htmlFor="isCoverCheckbox" className="text-xs font-semibold text-[#0B1F3A]">
-                        Set as primary cover photo
-                      </label>
+                        Upload Photo File
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUploadMode('manual');
+                          setError(null);
+                        }}
+                        className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg transition-all ${
+                          uploadMode === 'manual'
+                            ? 'bg-[#1769AA] text-white shadow-xs'
+                            : 'text-[#5A7184] hover:text-[#0B1F3A]'
+                        }`}
+                      >
+                        Enter Asset ID
+                      </button>
                     </div>
                   </div>
 
-                  <div className="flex justify-end gap-2 pt-2">
+                  {uploadMode === 'file' ? (
+                    /* Direct File Upload via Cloudinary */
+                    <div className="space-y-4">
+                      <div
+                        onDragOver={handleDragOver}
+                        onDragLeave={handleDragLeave}
+                        onDrop={handleDrop}
+                        onClick={() => fileInputRef.current?.click()}
+                        className={`relative border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all ${
+                          isDragging
+                            ? 'border-[#1769AA] bg-[#EAF3FB]'
+                            : 'border-[#BDD6EE] hover:border-[#1769AA] bg-white'
+                        }`}
+                      >
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/jpg,application/pdf"
+                          onChange={handleFileChange}
+                          className="hidden"
+                        />
+
+                        {filePreview ? (
+                          <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
+                            <img
+                              src={filePreview}
+                              alt="Selected preview"
+                              className="w-24 h-24 object-cover rounded-xl border border-[#D8E3EF] shadow-xs"
+                            />
+                            <div className="text-left space-y-1">
+                              <p className="text-xs font-bold text-[#0B1F3A] truncate max-w-xs">
+                                {selectedFile?.name}
+                              </p>
+                              <p className="text-[11px] text-[#5A7184]">
+                                {selectedFile ? (selectedFile.size / (1024 * 1024)).toFixed(2) : 0} MB • Ready for Cloudinary
+                              </p>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleClearSelectedFile();
+                                }}
+                                className="text-xs text-rose-600 hover:text-rose-800 font-semibold"
+                              >
+                                Change photo
+                              </button>
+                            </div>
+                          </div>
+                        ) : selectedFile ? (
+                          <div className="space-y-1">
+                            <span className="text-2xl">📄</span>
+                            <p className="text-xs font-bold text-[#0B1F3A]">{selectedFile.name}</p>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleClearSelectedFile();
+                              }}
+                              className="text-xs text-rose-600 hover:text-rose-800 font-semibold"
+                            >
+                              Remove file
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            <div className="w-10 h-10 mx-auto rounded-full bg-[#EAF3FB] text-[#1769AA] flex items-center justify-center text-lg">
+                              ☁️
+                            </div>
+                            <div>
+                              <span className="text-xs font-bold text-[#1769AA] hover:underline">
+                                Click to choose a file
+                              </span>{' '}
+                              <span className="text-xs text-[#5A7184]">or drag and drop here</span>
+                            </div>
+                            <p className="text-[11px] text-[#5A7184]">
+                              PNG, JPG, JPEG, WEBP or PDF (max 10MB)
+                            </p>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
+                            Photo Caption / Title
+                          </label>
+                          <input
+                            type="text"
+                            value={mediaCaption}
+                            onChange={(e) => setMediaCaption(e.target.value)}
+                            placeholder="e.g. Front Elevation, Deluxe Double Room"
+                            className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
+                            Category
+                          </label>
+                          <select
+                            value={mediaCategory}
+                            onChange={(e) => setMediaCategory(e.target.value as PropertyMediaCategory)}
+                            className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A]"
+                          >
+                            <option value="image">Showcase Image (Public)</option>
+                            <option value="document">Floor Plan / Document (Authenticated)</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          id="isCoverCheckbox"
+                          checked={isCover}
+                          onChange={(e) => setIsCover(e.target.checked)}
+                          className="rounded text-[#1769AA] focus:ring-[#1769AA]"
+                        />
+                        <label htmlFor="isCoverCheckbox" className="text-xs font-semibold text-[#0B1F3A]">
+                          Set as primary cover photo for listing
+                        </label>
+                      </div>
+                    </div>
+                  ) : (
+                    /* Manual Asset ID Entry */
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
+                          Asset ID / Public ID <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={mediaAssetId}
+                          onChange={(e) => setMediaAssetId(e.target.value)}
+                          placeholder="e.g. properties/hostel_front_view"
+                          className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
+                          Caption
+                        </label>
+                        <input
+                          type="text"
+                          value={mediaCaption}
+                          onChange={(e) => setMediaCaption(e.target.value)}
+                          placeholder="e.g. Spacious Double Sharing Room"
+                          className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
+                          Category
+                        </label>
+                        <select
+                          value={mediaCategory}
+                          onChange={(e) => setMediaCategory(e.target.value as PropertyMediaCategory)}
+                          className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A]"
+                        >
+                          <option value="image">Showcase Image</option>
+                          <option value="document">Floor Plan / Document</option>
+                        </select>
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-6">
+                        <input
+                          type="checkbox"
+                          id="isCoverCheckboxManual"
+                          checked={isCover}
+                          onChange={(e) => setIsCover(e.target.checked)}
+                          className="rounded text-[#1769AA] focus:ring-[#1769AA]"
+                        />
+                        <label htmlFor="isCoverCheckboxManual" className="text-xs font-semibold text-[#0B1F3A]">
+                          Set as primary cover photo
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                  {uploadStatus && (
+                    <div className="p-3 bg-[#EAF3FB] border border-[#BDD6EE] rounded-xl flex items-center gap-2.5 text-xs text-[#1769AA] font-semibold">
+                      <div className="w-3.5 h-3.5 border-2 border-[#1769AA] border-t-transparent rounded-full animate-spin shrink-0" />
+                      <span>{uploadStatus}</span>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end gap-2 pt-2 border-t border-[#D8E3EF]">
                     <button
                       type="button"
-                      onClick={() => setIsAddingMedia(false)}
-                      className="px-3 py-1.5 text-xs text-[#20344D] hover:text-[#0B1F3A]"
+                      disabled={isUploading}
+                      onClick={() => {
+                        setIsAddingMedia(false);
+                        handleClearSelectedFile();
+                      }}
+                      className="px-3.5 py-1.5 text-xs text-[#20344D] hover:text-[#0B1F3A] disabled:opacity-50"
                     >
                       Cancel
                     </button>
                     <button
                       type="button"
+                      disabled={isUploading || isSaving}
                       onClick={handleAddMedia}
-                      className="text-xs font-semibold px-4 py-2 rounded-xl bg-[#1769AA] text-white hover:bg-[#13568C]"
+                      className="text-xs font-semibold px-4 py-2 rounded-xl bg-[#1769AA] text-white hover:bg-[#13568C] disabled:opacity-60 flex items-center gap-2"
                     >
-                      Attach
+                      {isUploading ? (
+                        <>
+                          <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                          <span>Uploading...</span>
+                        </>
+                      ) : (
+                        <span>{uploadMode === 'file' ? 'Upload & Save Photo' : 'Attach Asset ID'}</span>
+                      )}
                     </button>
                   </div>
                 </div>
@@ -652,41 +996,68 @@ export default function EditPropertyPage() {
               {/* Media List */}
               {property?.media && property.media.length > 0 ? (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                  {property.media.map((item: PropertyMedia, idx: number) => (
-                    <div
-                      key={item.id || idx}
-                      className="relative p-3 bg-[#F5F9FD] rounded-2xl border border-[#D8E3EF] space-y-2 group"
-                    >
-                      <div className="w-full h-24 bg-[#D8E3EF]/60 rounded-xl flex items-center justify-center text-xl">
-                        🖼️
-                      </div>
-                      <div className="min-w-0">
-                        <span className="text-[11px] font-bold text-[#0B1F3A] truncate block">
-                          {item.caption || item.assetId}
-                        </span>
-                        <div className="flex items-center gap-1.5 mt-1">
+                  {property.media.map((item: PropertyMedia, idx: number) => {
+                    const isImageUrl =
+                      item.category === 'image' &&
+                      item.assetId &&
+                      !item.assetId.endsWith('.pdf');
+                    const imageUrl = item.assetId.startsWith('http')
+                      ? item.assetId
+                      : `https://res.cloudinary.com/rbxeal7i/image/upload/c_fill,w_300,h_200,q_auto,f_auto/${item.assetId}`;
+
+                    return (
+                      <div
+                        key={item.id || idx}
+                        className="relative p-3 bg-[#F5F9FD] rounded-2xl border border-[#D8E3EF] space-y-2 group shadow-2xs hover:shadow-xs transition-shadow"
+                      >
+                        <div className="w-full h-28 bg-[#D8E3EF]/60 rounded-xl overflow-hidden flex items-center justify-center text-xl relative">
+                          {isImageUrl ? (
+                            <img
+                              src={imageUrl}
+                              alt={item.caption || 'Property image'}
+                              className="w-full h-full object-cover"
+                              onError={(e) => {
+                                // If image fails to load via CDN, show fallback icon
+                                (e.target as HTMLElement).style.display = 'none';
+                              }}
+                            />
+                          ) : (
+                            <span className="text-2xl">📄</span>
+                          )}
                           {item.isCover && (
-                            <span className="text-[10px] bg-[#1769AA] text-[#1769AA] px-1.5 py-0.2 rounded font-semibold">
+                            <span className="absolute top-2 left-2 text-[10px] bg-[#1769AA] text-white px-2 py-0.5 rounded-full font-bold shadow-xs">
                               Cover
                             </span>
                           )}
-                          <span className="text-[10px] text-[#5A7184] capitalize">
-                            {item.category}
-                          </span>
                         </div>
-                      </div>
 
-                      {item.id && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveMedia(item.id!)}
-                          className="text-[11px] text-rose-600 hover:text-rose-800 font-semibold block pt-1"
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-bold text-[#0B1F3A] truncate block" title={item.caption || item.assetId}>
+                            {item.caption || item.assetId}
+                          </span>
+                          <div className="flex items-center gap-1.5 mt-0.5">
+                            <span className="text-[10px] text-[#5A7184] capitalize">
+                              {item.category}
+                            </span>
+                            <span className="text-[10px] text-[#5A7184]">•</span>
+                            <span className="text-[10px] font-mono text-[#5A7184] truncate max-w-[90px]" title={item.assetId}>
+                              {item.assetId.split('/').pop()}
+                            </span>
+                          </div>
+                        </div>
+
+                        {item.id && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveMedia(item.id!)}
+                            className="text-[11px] text-rose-600 hover:text-rose-800 font-semibold block pt-1 hover:underline"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="p-6 text-center bg-[#F5F9FD] rounded-2xl border border-dashed border-[#D8E3EF]">

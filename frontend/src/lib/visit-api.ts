@@ -3,13 +3,14 @@
  * Aligned with backend /api/v1/visits endpoints (SRS §4.5, Table 22).
  */
 
-import { apiFetch } from './api-client';
+import { apiFetch, apiFetchEnvelope } from './api-client';
 import {
   SanitizedVisit,
   CreateVisitPayload,
   UpdateVisitPayload,
   VisitQueryOptions,
   VisitListResponse,
+  VisitPaginationInfo,
 } from '../types/visit';
 import { ROLE_KEYS } from '../types/auth';
 
@@ -47,11 +48,26 @@ export const visitApi = {
     if (query?.limit) params.set('limit', String(query.limit));
 
     const qs = params.toString();
-    return apiFetch<VisitListResponse>(`/api/v1/visits${qs ? `?${qs}` : ''}`, {
+    const env = await apiFetchEnvelope<SanitizedVisit[]>(`/api/v1/visits${qs ? `?${qs}` : ''}`, {
       method: 'GET',
       token,
       activeRole,
     });
+
+    const visits = Array.isArray(env.data)
+      ? env.data
+      : Array.isArray((env.data as any)?.visits)
+      ? (env.data as any).visits
+      : [];
+
+    const pagination = (env.meta?.pagination || (env.data as any)?.pagination || {
+      page: query?.page || 1,
+      limit: query?.limit || 20,
+      total: visits.length,
+      totalPages: Math.ceil(visits.length / (query?.limit || 20)) || 1,
+    }) as VisitPaginationInfo;
+
+    return { visits, pagination };
   },
 
   /**

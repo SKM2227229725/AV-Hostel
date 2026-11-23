@@ -50,8 +50,13 @@ export default function VisitsWorkspacePage() {
         activeRoleKey || undefined
       );
 
-      setVisits(res.visits);
-      setTotal(res.pagination.total);
+      const items = Array.isArray(res)
+        ? res
+        : Array.isArray(res?.visits)
+        ? res.visits
+        : [];
+      setVisits(items);
+      setTotal(res?.pagination?.total ?? items.length);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to retrieve visits.');
     } finally {
@@ -237,7 +242,7 @@ export default function VisitsWorkspacePage() {
           <div className="p-12 text-center text-xs text-[#5A7184]">
             Loading visit records...
           </div>
-        ) : visits.length === 0 ? (
+        ) : (visits || []).length === 0 ? (
           <Card variant="base" padding="lg" rounded="card" className="text-center py-12 space-y-3">
             <span className="text-4xl block">🗓️</span>
             <h3 className="text-base font-bold text-[#0B1F3A]">No Visits Found</h3>
@@ -249,7 +254,7 @@ export default function VisitsWorkspacePage() {
           </Card>
         ) : (
           <div className="space-y-4">
-            {visits.map((v) => (
+            {(visits || []).map((v) => (
               <Card
                 key={v.id}
                 variant="base"

@@ -51,13 +51,22 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
   const [needsActiveRoleSelection, setNeedsActiveRoleSelection] = useState(false);
 
-  // Lazy state initializer for active role key from localStorage
-  const [activeRoleKey, setActiveRoleKey] = useState<RoleKey | null>(() => {
-    if (typeof window !== 'undefined') {
-      return (localStorage.getItem(ACTIVE_ROLE_STORAGE_KEY) as RoleKey | null) || null;
+  // Initialized to null to guarantee 100% identical SSR and client initial hydration tree
+  const [activeRoleKey, setActiveRoleKey] = useState<RoleKey | null>(null);
+
+  // Sync active role key from localStorage after client mounts
+  useEffect(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        const stored = localStorage.getItem(ACTIVE_ROLE_STORAGE_KEY) as RoleKey | null;
+        if (stored) {
+          setActiveRoleKey(stored);
+        }
+      }
+    } catch {
+      // Ignore localStorage access failures (e.g. storage disabled/blocked)
     }
-    return null;
-  });
+  }, []);
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSwitching, setIsSwitching] = useState(false);
@@ -89,7 +98,16 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
           throw new Error('No Clerk authentication token available.');
         }
 
-        const roleToRequest = roleOverride || activeRoleKey || undefined;
+        let storedRole: RoleKey | null = null;
+        try {
+          if (typeof window !== 'undefined') {
+            storedRole = localStorage.getItem(ACTIVE_ROLE_STORAGE_KEY) as RoleKey | null;
+          }
+        } catch {
+          // ignore
+        }
+
+        const roleToRequest = roleOverride || activeRoleKey || storedRole || undefined;
 
         // Fetch /me profile and /me/workspaces in parallel
         const [profileRes, workspacesRes] = await Promise.allSettled([

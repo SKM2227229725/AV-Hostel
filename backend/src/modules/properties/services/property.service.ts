@@ -16,6 +16,7 @@ import {
   generateUploadSignature,
   UploadSignatureResult,
 } from '../../../services/cloudinary.service';
+import { buildCitiesRegex, isCityInAssignedScope } from '../../../shared/city-scope.utils';
 
 export class PropertyNotFoundError extends Error {
   constructor(message = 'Property not found.') {
@@ -74,14 +75,17 @@ export function slugify(text: string): string {
 
 export function sanitizeProperty(doc: IProperty): SanitizedProperty {
   return {
-    id: doc._id.toString(),
-    ownerId: doc.ownerId.toString(),
-    name: doc.name,
-    slug: doc.slug,
-    address: doc.address,
-    locality: doc.locality,
-    city: doc.city,
-    geo: doc.geo ? { type: doc.geo.type, coordinates: [doc.geo.coordinates[0], doc.geo.coordinates[1]] } : undefined,
+    id: doc._id?.toString() || '',
+    ownerId: doc.ownerId ? doc.ownerId.toString() : '',
+    name: doc.name || '',
+    slug: doc.slug || '',
+    address: doc.address || '',
+    locality: doc.locality || '',
+    city: doc.city || '',
+    geo:
+      doc.geo && Array.isArray(doc.geo.coordinates) && doc.geo.coordinates.length >= 2
+        ? { type: doc.geo.type || 'Point', coordinates: [doc.geo.coordinates[0], doc.geo.coordinates[1]] }
+        : undefined,
     propertyType: doc.propertyType,
     genderCategory: doc.genderCategory,
     description: doc.description || undefined,
@@ -99,14 +103,15 @@ export function sanitizeProperty(doc: IProperty): SanitizedProperty {
     verificationStatus: doc.verificationStatus,
     submittedAt: doc.submittedAt,
     publishedAt: doc.publishedAt,
-    verificationDecision: doc.verificationDecision
-      ? {
-          decision: doc.verificationDecision.decision,
-          reason: doc.verificationDecision.reason,
-          decidedBy: doc.verificationDecision.decidedBy.toString(),
-          decidedAt: doc.verificationDecision.decidedAt,
-        }
-      : undefined,
+    verificationDecision:
+      doc.verificationDecision && doc.verificationDecision.decision
+        ? {
+            decision: doc.verificationDecision.decision,
+            reason: doc.verificationDecision.reason,
+            decidedBy: doc.verificationDecision.decidedBy ? doc.verificationDecision.decidedBy.toString() : '',
+            decidedAt: doc.verificationDecision.decidedAt,
+          }
+        : undefined,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
@@ -180,22 +185,26 @@ export class PropertyService {
     // 1. Scope isolation
     if (userContext.activeRole === ROLE_KEYS.HOSTEL_OWNER) {
       // Owner strictly sees only properties they own
+      if (!Types.ObjectId.isValid(userContext.internalUserId)) {
+        return {
+          properties: [],
+          pagination: { page, limit, total: 0, totalPages: 0 },
+        };
+      }
       mongoFilter.ownerId = new Types.ObjectId(userContext.internalUserId);
     } else if (userContext.activeRole === ROLE_KEYS.SUPER_ADMIN) {
       // Super Admin with platform_all scope can view all properties
       // No filter restriction
     } else if (userContext.activeRole === ROLE_KEYS.PLATFORM_MANAGER) {
       // Platform Manager with assigned_city scope:
-      // Derive scope strictly from trusted database-backed authorization context (userContext.activeRoleAssignment.scopeIds)
-      const assignedCities = userContext.activeRoleAssignment.scopeIds || [];
-      if (assignedCities.length === 0) {
-        // Platform Manager without any assigned cities cannot see any properties
-        return {
-          properties: [],
-          pagination: { page, limit, total: 0, totalPages: 0 },
-        };
+      const scopeType = userContext.activeRoleAssignment?.scopeType;
+      const assignedCities = userContext.activeRoleAssignment?.scopeIds || [];
+      if (scopeType !== 'platform_all' && assignedCities.length > 0) {
+        const cityRegex = buildCitiesRegex(assignedCities);
+        if (cityRegex) {
+          mongoFilter.city = cityRegex;
+        }
       }
-      mongoFilter.city = { $in: assignedCities };
     } else {
       // Other roles have no listing authority through this endpoint
       return {
@@ -212,17 +221,22 @@ export class PropertyService {
     if (query.city) {
       const requestedCity = query.city.trim();
       if (userContext.activeRole === ROLE_KEYS.PLATFORM_MANAGER) {
-        const assignedCities = userContext.activeRoleAssignment.scopeIds || [];
-        // Platform Manager cannot query cities outside assigned_city scope
-        if (!assignedCities.includes(requestedCity)) {
+        if (
+          !isCityInAssignedScope(
+            requestedCity,
+            userContext.activeRoleAssignment?.scopeIds,
+            userContext.activeRoleAssignment?.scopeType
+          )
+        ) {
           return {
             properties: [],
             pagination: { page, limit, total: 0, totalPages: 0 },
           };
         }
-        mongoFilter.city = requestedCity;
-      } else {
-        mongoFilter.city = requestedCity;
+      }
+      const cityFilterRegex = buildCitiesRegex([requestedCity]);
+      if (cityFilterRegex) {
+        mongoFilter.city = cityFilterRegex;
       }
     }
 
@@ -286,8 +300,13 @@ export class PropertyService {
         throw new PropertyNotFoundError();
       }
     } else if (userContext.activeRole === ROLE_KEYS.PLATFORM_MANAGER) {
-      const assignedCities = userContext.activeRoleAssignment.scopeIds || [];
-      if (!assignedCities.includes(property.city)) {
+      if (
+        !isCityInAssignedScope(
+          property.city,
+          userContext.activeRoleAssignment?.scopeIds,
+          userContext.activeRoleAssignment?.scopeType
+        )
+      ) {
         throw new PropertyNotFoundError();
       }
     } else if (userContext.activeRole === ROLE_KEYS.SUPER_ADMIN) {
@@ -401,16 +420,11 @@ export class PropertyService {
     const subfolder = category === 'document' ? 'documents' : 'images';
     const folder = `properties/${propertyId}/${subfolder}`;
     const accessMode = category === 'document' ? 'authenticated' : 'public';
-    const allowedFormats =
-      category === 'document'
-        ? ['pdf', 'jpg', 'jpeg', 'png']
-        : ['jpg', 'jpeg', 'png', 'webp'];
 
     return generateUploadSignature({
       folder,
       resourceType: 'image', // Cloudinary treats images and PDFs under 'image' resource type (or 'auto')
       accessMode,
-      allowedFormats,
     });
   }
 

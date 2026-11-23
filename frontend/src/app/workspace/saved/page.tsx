@@ -28,8 +28,13 @@ export default function SavedPropertiesPage() {
       if (!token) throw new Error('Authentication required.');
 
       const res = await marketplaceApi.listSavedProperties(token, 1, 50);
-      setSavedItems(res.savedProperties);
-      setTotal(res.pagination.total);
+      const items = Array.isArray(res)
+        ? res
+        : Array.isArray(res?.savedProperties)
+        ? res.savedProperties
+        : [];
+      setSavedItems(items);
+      setTotal(res?.pagination?.total ?? items.length);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to retrieve saved properties.');
     } finally {
@@ -110,7 +115,7 @@ export default function SavedPropertiesPage() {
           <div className="p-12 text-center text-xs text-[#5A7184]">
             Loading bookmarked accommodations...
           </div>
-        ) : savedItems.length === 0 ? (
+        ) : (savedItems || []).length === 0 ? (
           <Card variant="base" padding="lg" rounded="card" className="text-center py-12 space-y-3">
             <span className="text-4xl block">🤍</span>
             <h3 className="text-base font-bold text-[#0B1F3A]">No Saved Properties</h3>
@@ -125,7 +130,7 @@ export default function SavedPropertiesPage() {
           </Card>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {savedItems.map((item) => {
+            {(savedItems || []).map((item) => {
               const prop = item.property;
               if (!prop) return null;
 

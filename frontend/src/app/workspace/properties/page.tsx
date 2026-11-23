@@ -12,7 +12,8 @@ import { Button } from '../../../design-system/Button';
 
 export default function PropertiesListPage() {
   const { getToken } = useAuth();
-  const { isOwner } = usePermissions();
+  const { isOwner, isPlatformManager, isSuperAdmin, activeRole } = usePermissions();
+  const canViewProperties = isOwner || isPlatformManager || isSuperAdmin;
 
   const [properties, setProperties] = useState<Property[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -31,20 +32,20 @@ export default function PropertiesListPage() {
       const token = await getToken();
       if (!token) throw new Error('Authentication session token is required.');
 
-      const list = await propertyApi.listProperties(token);
+      const list = await propertyApi.listProperties(token, undefined, activeRole || undefined);
       setProperties(list);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to retrieve properties.');
     } finally {
       setIsLoading(false);
     }
-  }, [getToken]);
+  }, [getToken, activeRole]);
 
   useEffect(() => {
     let ignore = false;
     queueMicrotask(() => {
       if (ignore) return;
-      if (isOwner) {
+      if (canViewProperties) {
         void loadProperties();
       } else {
         setIsLoading(false);
@@ -53,7 +54,7 @@ export default function PropertiesListPage() {
     return () => {
       ignore = true;
     };
-  }, [isOwner, loadProperties]);
+  }, [canViewProperties, loadProperties]);
 
   const handleSubmitForVerification = async (propertyId: string) => {
     setActionInProgressId(propertyId);
@@ -190,11 +191,13 @@ export default function PropertiesListPage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
-            <Button href="/workspace/properties/new" variant="primary" size="sm" arrowIcon>
-              + Add Property
-            </Button>
-          </div>
+          {isOwner && (
+            <div className="flex items-center gap-3">
+              <Button href="/workspace/properties/new" variant="primary" size="sm" arrowIcon>
+                + Add Property
+              </Button>
+            </div>
+          )}
         </div>
 
         {/* Feedback Banners */}
@@ -222,18 +225,18 @@ export default function PropertiesListPage() {
           </div>
         )}
 
-        {!isOwner && !isLoading && (
+        {!canViewProperties && !isLoading && (
           <Card variant="base" padding="lg">
             <div className="text-center py-8">
               <h3 className="text-base font-bold text-[#0B1F3A]">Access Restricted</h3>
               <p className="text-xs text-[#5A7184] mt-1">
-                You must switch to an active Hostel Owner workspace to view properties.
+                You must switch to an active Hostel Owner, Platform Manager, or Super Admin workspace to view properties.
               </p>
             </div>
           </Card>
         )}
 
-        {isOwner && (
+        {canViewProperties && (
           <>
             {/* KPI Cards */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

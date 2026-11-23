@@ -10,6 +10,7 @@ import { PropertyModel } from '../../../database/models/properties/Property';
 import { AuditLogModel } from '../../../database/models/audit/AuditLog';
 import { ROLE_KEYS, UserAuthorizationContext } from '../../../authorization/types';
 import { SYSTEM_PERMISSIONS } from '../../../authorization/permissions';
+import { buildCitiesRegex, isCityInAssignedScope } from '../../../shared/city-scope.utils';
 import {
   SanitizedOwnerProfile,
   OnboardingStateSummary,
@@ -240,23 +241,24 @@ export class OwnerProfileService {
 
     // 1. Scope isolation: Platform Manager strictly limited to assigned cities
     if (userContext.activeRole === ROLE_KEYS.PLATFORM_MANAGER) {
-      const assignedCities = userContext.activeRoleAssignment.scopeIds || [];
-      if (assignedCities.length === 0) {
-        return { items: [], pagination: { page, limit, total: 0, totalPages: 0 } };
+      const scopeType = userContext.activeRoleAssignment?.scopeType;
+      const assignedCities = userContext.activeRoleAssignment?.scopeIds || [];
+      if (scopeType !== 'platform_all' && assignedCities.length > 0) {
+        const cityRegex = buildCitiesRegex(assignedCities);
+        if (cityRegex) {
+          const matchingProperties = await PropertyModel.find({
+            city: cityRegex,
+            isDeleted: { $ne: true },
+          }).select('ownerId').lean();
+
+          const ownerUserIdsFromProps = matchingProperties.map((p) => p.ownerId);
+
+          filter.$or = [
+            { 'contact.city': cityRegex },
+            { userId: { $in: ownerUserIdsFromProps } },
+          ];
+        }
       }
-
-      // Match owners whose contact city is in assigned cities OR who own properties in assigned cities
-      const matchingProperties = await PropertyModel.find({
-        city: { $in: assignedCities },
-        isDeleted: { $ne: true },
-      }).select('ownerId').lean();
-
-      const ownerUserIdsFromProps = matchingProperties.map((p) => p.ownerId);
-
-      filter.$or = [
-        { 'contact.city': { $in: assignedCities } },
-        { userId: { $in: ownerUserIdsFromProps } },
-      ];
     }
 
     // 2. Status filter
@@ -350,16 +352,23 @@ export class OwnerProfileService {
 
     // Scope check for Platform Manager
     if (userContext.activeRole === ROLE_KEYS.PLATFORM_MANAGER) {
-      const assignedCities = userContext.activeRoleAssignment.scopeIds || [];
-      const ownerCity = profile.contact?.city;
-      const ownsPropInCity = await PropertyModel.exists({
-        ownerId: profile.userId,
-        city: { $in: assignedCities },
-        isDeleted: { $ne: true },
-      });
+      const scopeType = userContext.activeRoleAssignment?.scopeType;
+      const assignedCities = userContext.activeRoleAssignment?.scopeIds || [];
+      if (scopeType !== 'platform_all' && assignedCities.length > 0) {
+        const cityRegex = buildCitiesRegex(assignedCities);
+        const ownerCity = profile.contact?.city;
+        const ownsPropInCity = cityRegex
+          ? await PropertyModel.exists({
+              ownerId: profile.userId,
+              city: cityRegex,
+              isDeleted: { $ne: true },
+            })
+          : false;
 
-      if (!assignedCities.includes(ownerCity || '') && !ownsPropInCity) {
-        throw new Error('Access denied: Owner profile is outside your assigned city scope.');
+        const isOwnerCityInScope = isCityInAssignedScope(ownerCity, assignedCities, scopeType);
+        if (!isOwnerCityInScope && !ownsPropInCity) {
+          throw new Error('Access denied: Owner profile is outside your assigned city scope.');
+        }
       }
     }
 

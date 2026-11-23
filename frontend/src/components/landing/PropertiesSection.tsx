@@ -1,51 +1,87 @@
 'use client';
 
-import React from 'react';
-import Image from 'next/image';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Card } from '../../design-system/Card';
 import { Badge } from '../../design-system/Badge';
 import { Button } from '../../design-system/Button';
+import { marketplaceApi } from '../../lib/marketplace-api';
+import { formatMinorUnitsToInr } from '../../lib/format';
+import { MarketplacePropertyCard } from '../../types/marketplace';
+
+function formatPropertyType(type?: string): string {
+  switch (type) {
+    case 'co_living':
+      return 'Co-Living';
+    case 'student_hostel':
+    case 'hostel':
+      return 'Hostel';
+    case 'pg':
+      return 'PG';
+    default:
+      return type ? type.charAt(0).toUpperCase() + type.slice(1).replace('_', '-') : 'Hostel';
+  }
+}
+
+function formatGenderCategory(gender?: string): string {
+  switch (gender) {
+    case 'boys':
+      return 'Boys';
+    case 'girls':
+      return 'Girls';
+    case 'coed':
+      return 'Coed';
+    default:
+      return gender ? gender.charAt(0).toUpperCase() + gender.slice(1) : 'All';
+  }
+}
+
+function formatRentDisplay(pricing?: { minRentAmountMinor?: number; maxRentAmountMinor?: number }): string {
+  if (!pricing) return 'Contact for price';
+  const min = pricing.minRentAmountMinor ?? 0;
+  const max = pricing.maxRentAmountMinor ?? 0;
+  if (min > 0 && max > 0 && min !== max) {
+    return `${formatMinorUnitsToInr(min)} – ${formatMinorUnitsToInr(max)}/mo`;
+  }
+  if (min > 0) {
+    return `${formatMinorUnitsToInr(min)}/mo`;
+  }
+  return 'Contact for price';
+}
 
 export const PropertiesSection: React.FC = () => {
-  const featuredProperties = [
-    {
-      title: 'Greenview Luxury Student Living',
-      slug: 'greenview-luxury-student-living-koramangala',
-      type: 'Co-Living',
-      location: 'Koramangala, Bengaluru',
-      rentDisplay: '₹8,500 – ₹16,000/mo',
-      imageUrl: 'https://images.unsplash.com/photo-1555854877-bab0e564b8d5?auto=format&fit=crop&w=800&q=80',
-      amenities: ['High-Speed Wi-Fi', 'AC & Power Backup', '3-Time Meals', 'Biometric Access'],
-      availableBeds: 6,
-      totalBeds: 8,
-      genderPolicy: 'Coed',
-    },
-    {
-      title: 'St. Mary Elite Girls Residency',
-      slug: 'st-mary-elite-girls-residency-indiranagar',
-      type: 'Hostel',
-      location: 'Indiranagar, Bengaluru',
-      rentDisplay: '₹10,500 – ₹15,000/mo',
-      imageUrl: 'https://images.unsplash.com/photo-1595526114035-0d45ed16cfbf?auto=format&fit=crop&w=800&q=80',
-      amenities: ['24/7 Security & CCTV', 'Biometric Roll Call', 'Home-Style Meals', 'Doctor on Call'],
-      availableBeds: 2,
-      totalBeds: 3,
-      genderPolicy: 'Girls',
-    },
-    {
-      title: 'Allenite Scholars Residency',
-      slug: 'allenite-scholars-residency-vigyan-nagar-kota',
-      type: 'Hostel',
-      location: 'Vigyan Nagar, Kota',
-      rentDisplay: '₹9,000 – ₹14,000/mo',
-      imageUrl: 'https://images.unsplash.com/photo-1598928506311-c55ded91a20c?auto=format&fit=crop&w=800&q=80',
-      amenities: ['Satvik Veg Mess', 'Soundproof Study Cabins', 'Power Backup', 'Daily Laundry'],
-      availableBeds: 3,
-      totalBeds: 3,
-      genderPolicy: 'Boys',
-    },
-  ];
+  const [properties, setProperties] = useState<MarketplacePropertyCard[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    let isMounted = true;
+    async function loadProperties() {
+      try {
+        setIsLoading(true);
+        const res = await marketplaceApi.searchProperties({
+          limit: 6,
+          sortBy: 'newest',
+          sortOrder: 'desc',
+        });
+        if (isMounted) {
+          setProperties(res?.properties || []);
+        }
+      } catch {
+        if (isMounted) {
+          setProperties([]);
+        }
+      } finally {
+        if (isMounted) {
+          setIsLoading(false);
+        }
+      }
+    }
+
+    void loadProperties();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   return (
     <section id="properties" className="bg-[#F5F9FD] py-14 sm:py-20 border-b border-[#D8E3EF]">
@@ -70,103 +106,148 @@ export const PropertiesSection: React.FC = () => {
           </Button>
         </div>
 
-        {/* 3 columns on wide desktop, 2 on tablet, 1 on mobile (§7.3) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
-          {featuredProperties.map((prop) => (
-            <Card
-              key={prop.slug}
-              variant="base"
-              padding="none"
-              rounded="card"
-              className="overflow-hidden flex flex-col justify-between hover:border-[#1769AA]/40 transition-all duration-200"
-            >
-              <div>
-                {/* Image Aspect Ratio Container */}
-                <div className="relative w-full aspect-[16/10] bg-[#EAF3FB] overflow-hidden border-b border-[#D8E3EF]">
-                  <Image
-                    src={prop.imageUrl}
-                    alt={prop.title}
-                    fill
-                    unoptimized
-                    sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
-                    className="object-cover transition-transform duration-300 hover:scale-103"
-                  />
-                  <div className="absolute top-3 left-3 flex gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md bg-[#0B1F3A]/90 text-white backdrop-blur-xs">
-                      {prop.type}
-                    </span>
-                    <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-1 rounded-md bg-[#EAF3FB] text-[#1769AA] border border-[#D8E3EF]">
-                      {prop.genderPolicy}
-                    </span>
-                  </div>
-                  <div className="absolute bottom-3 right-3">
-                    <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-white/95 text-[#0B1F3A] border border-[#D8E3EF] shadow-2xs">
-                      {prop.availableBeds}/{prop.totalBeds} Beds Free
-                    </span>
-                  </div>
+        {/* Dynamic Properties Grid */}
+        {isLoading ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
+            {[1, 2, 3].map((n) => (
+              <div
+                key={n}
+                className="h-96 bg-[#F5F9FD] rounded-xl border border-[#D8E3EF] animate-pulse p-4 flex flex-col justify-between"
+              >
+                <div className="w-full aspect-[16/10] bg-[#EAF3FB] rounded-lg mb-4" />
+                <div className="space-y-2 flex-1">
+                  <div className="h-4 bg-[#EAF3FB] rounded w-1/3" />
+                  <div className="h-5 bg-[#EAF3FB] rounded w-3/4" />
+                  <div className="h-3 bg-[#EAF3FB] rounded w-1/2" />
                 </div>
-
-                {/* Card Content */}
-                <div className="p-5 sm:p-6 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[#1769AA] flex items-center gap-1">
-                      <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-                      </svg>
-                      {prop.location}
-                    </span>
-                    <span className="text-xs text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-medium">
-                      Verified
-                    </span>
-                  </div>
-
-                  <h3 className="font-subheading hover:text-[#1769AA] transition-colors line-clamp-1">
-                    <Link href={`/marketplace/${prop.slug}`}>
-                      {prop.title}
-                    </Link>
-                  </h3>
-
-                  {/* Amenities Chips */}
-                  <div className="pt-1 flex flex-wrap gap-1.5">
-                    {prop.amenities.slice(0, 3).map((amenity) => (
-                      <span
-                        key={amenity}
-                        className="text-[11px] font-medium px-2 py-0.5 rounded bg-[#F5F9FD] text-[#20344D] border border-[#D8E3EF]"
-                      >
-                        {amenity}
-                      </span>
-                    ))}
-                    {prop.amenities.length > 3 && (
-                      <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-[#EAF3FB] text-[#1769AA]">
-                        +{prop.amenities.length - 3}
-                      </span>
-                    )}
-                  </div>
-                </div>
+                <div className="h-10 bg-[#EAF3FB] rounded mt-4" />
               </div>
+            ))}
+          </div>
+        ) : properties.length === 0 ? (
+          <div className="text-center py-12 bg-white rounded-xl border border-[#D8E3EF] p-8 space-y-3">
+            <span className="text-3xl block">🏢</span>
+            <h3 className="font-subheading text-[#0B1F3A]">No Verified Properties Available</h3>
+            <p className="font-description text-sm text-[#5A7184] max-w-sm mx-auto">
+              Check back soon or browse the full marketplace for upcoming accommodations.
+            </p>
+            <div className="pt-2">
+              <Button href="/marketplace" variant="primary" size="sm">
+                Explore Marketplace
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
+            {properties.map((prop) => {
+              const coverImg = prop.images?.find((img) => img.isCover) || prop.images?.[0];
+              const locationText = prop.locality ? `${prop.locality}, ${prop.city}` : prop.city;
+              const rentText = formatRentDisplay(prop.pricing);
 
-              {/* Card Footer with Price and Action */}
-              <div className="p-5 sm:p-6 pt-0 border-t border-[#D8E3EF] mt-2 flex items-center justify-between">
-                <div>
-                  <span className="text-[11px] text-[#5A7184] block font-medium">
-                    Starting from
-                  </span>
-                  <span className="text-base font-bold text-[#1769AA]">
-                    {prop.rentDisplay}
-                  </span>
-                </div>
-
-                <Link
-                  href={`/marketplace/${prop.slug}`}
-                  className="inline-flex items-center justify-center text-xs font-semibold px-4 py-2 rounded-lg bg-[#EAF3FB] hover:bg-[#1769AA] text-[#1769AA] hover:text-white transition-colors duration-150 min-h-[44px]"
+              return (
+                <Card
+                  key={prop.id || prop.slug}
+                  variant="base"
+                  padding="none"
+                  rounded="card"
+                  className="overflow-hidden flex flex-col justify-between hover:border-[#1769AA]/40 transition-all duration-200 group"
                 >
-                  View Details →
-                </Link>
-              </div>
-            </Card>
-          ))}
-        </div>
+                  <div>
+                    {/* Image Aspect Ratio Container */}
+                    <div className="relative w-full aspect-[16/10] bg-[#EAF3FB] overflow-hidden border-b border-[#D8E3EF]">
+                      {coverImg?.assetId ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={coverImg.assetId}
+                          alt={prop.name}
+                          loading="lazy"
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-103"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-4xl text-[#5A7184]">
+                          🏢
+                        </div>
+                      )}
+                      <div className="absolute top-3 left-3 flex gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-md bg-[#0B1F3A]/90 text-white backdrop-blur-xs">
+                          {formatPropertyType(prop.propertyType)}
+                        </span>
+                        <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-1 rounded-md bg-[#EAF3FB] text-[#1769AA] border border-[#D8E3EF]">
+                          {formatGenderCategory(prop.genderCategory)}
+                        </span>
+                      </div>
+                      <div className="absolute bottom-3 right-3">
+                        <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-white/95 text-[#0B1F3A] border border-[#D8E3EF] shadow-2xs">
+                          {prop.availability?.availableBeds ?? 0}/{prop.availability?.totalBeds ?? 0} Beds Free
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Card Content */}
+                    <div className="p-5 sm:p-6 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[#1769AA] flex items-center gap-1 truncate">
+                          <svg className="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+                          </svg>
+                          <span className="truncate">{locationText}</span>
+                        </span>
+                        <span className="text-xs text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-medium shrink-0">
+                          Verified
+                        </span>
+                      </div>
+
+                      <h3 className="font-subheading hover:text-[#1769AA] transition-colors line-clamp-1">
+                        <Link href={`/marketplace/${prop.slug}`}>
+                          {prop.name}
+                        </Link>
+                      </h3>
+
+                      {/* Amenities Chips */}
+                      {prop.amenities && prop.amenities.length > 0 && (
+                        <div className="pt-1 flex flex-wrap gap-1.5">
+                          {prop.amenities.slice(0, 3).map((amenity) => (
+                            <span
+                              key={amenity}
+                              className="text-[11px] font-medium px-2 py-0.5 rounded bg-[#F5F9FD] text-[#20344D] border border-[#D8E3EF]"
+                            >
+                              {amenity}
+                            </span>
+                          ))}
+                          {prop.amenities.length > 3 && (
+                            <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-[#EAF3FB] text-[#1769AA]">
+                              +{prop.amenities.length - 3}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Card Footer with Price and Action */}
+                  <div className="p-5 sm:p-6 pt-0 border-t border-[#D8E3EF] mt-2 flex items-center justify-between">
+                    <div>
+                      <span className="text-[11px] text-[#5A7184] block font-medium">
+                        Starting from
+                      </span>
+                      <span className="text-base font-bold text-[#1769AA]">
+                        {rentText}
+                      </span>
+                    </div>
+
+                    <Link
+                      href={`/marketplace/${prop.slug}`}
+                      className="inline-flex items-center justify-center text-xs font-semibold px-4 py-2 rounded-lg bg-[#EAF3FB] hover:bg-[#1769AA] text-[#1769AA] hover:text-white transition-colors duration-150 min-h-[44px]"
+                    >
+                      View Details →
+                    </Link>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        )}
 
       </div>
     </section>

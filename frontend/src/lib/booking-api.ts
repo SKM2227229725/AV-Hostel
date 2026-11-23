@@ -3,7 +3,7 @@
  * Aligned with backend /api/v1/bookings endpoints (SRS §4.5, §7.5, §8.5, Table 22).
  */
 
-import { apiFetch } from './api-client';
+import { apiFetch, apiFetchEnvelope } from './api-client';
 import {
   SanitizedBooking,
   CreateBookingPayload,
@@ -12,6 +12,7 @@ import {
   BookingConfirmPayload,
   BookingQueryOptions,
   BookingListResponse,
+  BookingPaginationInfo,
 } from '../types/booking';
 import { ROLE_KEYS } from '../types/auth';
 
@@ -56,11 +57,26 @@ export const bookingApi = {
     if (query?.limit) params.set('limit', String(query.limit));
 
     const qs = params.toString();
-    return apiFetch<BookingListResponse>(`/api/v1/bookings${qs ? `?${qs}` : ''}`, {
+    const env = await apiFetchEnvelope<SanitizedBooking[]>(`/api/v1/bookings${qs ? `?${qs}` : ''}`, {
       method: 'GET',
       token,
       activeRole,
     });
+
+    const bookings = Array.isArray(env.data)
+      ? env.data
+      : Array.isArray((env.data as any)?.bookings)
+      ? (env.data as any).bookings
+      : [];
+
+    const pagination = (env.meta?.pagination || (env.data as any)?.pagination || {
+      page: query?.page || 1,
+      limit: query?.limit || 20,
+      total: bookings.length,
+      totalPages: Math.ceil(bookings.length / (query?.limit || 20)) || 1,
+    }) as BookingPaginationInfo;
+
+    return { bookings, pagination };
   },
 
   /**

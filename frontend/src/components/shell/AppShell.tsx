@@ -16,11 +16,55 @@ interface AppShellProps {
   children: React.ReactNode;
 }
 
+interface NavLinkItem {
+  label: string;
+  href: string;
+}
+
+interface NavGroupItem {
+  label: string;
+  items: NavLinkItem[];
+}
+
+type NavEntry =
+  | { type: 'link'; label: string; href: string }
+  | { type: 'group'; label: string; items: NavLinkItem[] };
+
 export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const pathname = usePathname();
   const { getToken, isSignedIn } = useAuth();
   const { activeRoleKey, isLoading, error, clearError } = useWorkspace();
   const [unreadCount, setUnreadCount] = useState<number>(0);
+  const [openDropdown, setOpenDropdown] = useState<string | null>(null);
+  const [mounted, setMounted] = useState(false);
+  const navRef = React.useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (navRef.current && !navRef.current.contains(event.target as Node)) {
+        setOpenDropdown(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenDropdown(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  useEffect(() => {
+    setOpenDropdown(null);
+  }, [pathname, activeRoleKey]);
 
   useEffect(() => {
     let isMounted = true;
@@ -44,88 +88,179 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     };
   }, [getToken, isSignedIn, activeRoleKey, pathname]);
 
-  // Navigation items dynamically populated based on active role context
-  const getNavItems = (role: RoleKey | null) => {
+  // Grouped Domain Navigation structure for clean, responsive desktop/mobile UX (Option 3)
+  const getNavEntries = (role: RoleKey | null): NavEntry[] => {
+    if (!role) return [];
     switch (role) {
       case ROLE_KEYS.HOSTEL_OWNER:
         return [
-          { label: 'Overview', href: '/workspace' },
-          { label: 'Properties & Inventory', href: '/workspace/properties' },
-          { label: 'Owner KYC & Profile', href: '/workspace/owner/profile' },
-          { label: 'Bookings', href: '/workspace/bookings' },
-          { label: 'Enquiries', href: '/workspace/enquiries' },
-          { label: 'Visits', href: '/workspace/visits' },
-          { label: 'Tenants & KYC', href: '/workspace/tenants' },
-          { label: 'Bed Allocations', href: '/workspace/allocations' },
-          { label: 'Rental Agreements', href: '/workspace/agreements' },
-          { label: 'Finances & Invoices', href: '/workspace/finance' },
-          { label: 'Operations & Maintenance', href: '/workspace/operations' },
-          { label: 'Notice Board', href: '/workspace/notices' },
-          { label: 'Visitor Passes', href: '/workspace/visitors' },
-          { label: 'Roll Call Attendance', href: '/workspace/attendance' },
-          { label: 'Move-Out Requests', href: '/workspace/move-out' },
-          { label: 'Audit Logs', href: '/workspace/audit' },
-          { label: 'Help & Support', href: '/workspace/support' },
+          { type: 'link', label: 'Overview', href: '/workspace' },
+          {
+            type: 'group',
+            label: 'Properties & Pipeline',
+            items: [
+              { label: 'Properties & Inventory', href: '/workspace/properties' },
+              { label: 'Owner KYC & Profile', href: '/workspace/owner/profile' },
+              { label: 'Bookings', href: '/workspace/bookings' },
+              { label: 'Enquiries', href: '/workspace/enquiries' },
+              { label: 'Visits', href: '/workspace/visits' },
+            ],
+          },
+          {
+            type: 'group',
+            label: 'Residents & Leases',
+            items: [
+              { label: 'Tenants & KYC', href: '/workspace/tenants' },
+              { label: 'Bed Allocations', href: '/workspace/allocations' },
+              { label: 'Rental Agreements', href: '/workspace/agreements' },
+              { label: 'Roll Call Attendance', href: '/workspace/attendance' },
+              { label: 'Visitor Passes', href: '/workspace/visitors' },
+            ],
+          },
+          {
+            type: 'group',
+            label: 'Finances & Operations',
+            items: [
+              { label: 'Finances & Invoices', href: '/workspace/finance' },
+              { label: 'Operations & Maintenance', href: '/workspace/operations' },
+              { label: 'Notice Board', href: '/workspace/notices' },
+              { label: 'Move-Out Requests', href: '/workspace/move-out' },
+            ],
+          },
+          {
+            type: 'group',
+            label: 'Governance & Support',
+            items: [
+              { label: 'System Audit Logs', href: '/workspace/audit' },
+              { label: 'Help & Support', href: '/workspace/support' },
+            ],
+          },
         ];
       case ROLE_KEYS.PROPERTY_MANAGER_WARDEN:
         return [
-          { label: 'Warden Dashboard', href: '/workspace' },
-          { label: 'Tenants & KYC', href: '/workspace/tenants' },
-          { label: 'Bed Allocations', href: '/workspace/allocations' },
-          { label: 'Rental Agreements', href: '/workspace/agreements' },
-          { label: 'Finances & Dues', href: '/workspace/finance' },
-          { label: 'Operations & Complaints', href: '/workspace/operations' },
-          { label: 'Notice Board', href: '/workspace/notices' },
-          { label: 'Daily Roll Call', href: '/workspace/attendance' },
-          { label: 'Visitor Passes', href: '/workspace/visitors' },
-          { label: 'Move-Out Inspections', href: '/workspace/move-out' },
-          { label: 'Help & Support', href: '/workspace/support' },
+          { type: 'link', label: 'Warden Dashboard', href: '/workspace' },
+          {
+            type: 'group',
+            label: 'Residents & Beds',
+            items: [
+              { label: 'Tenants & KYC', href: '/workspace/tenants' },
+              { label: 'Bed Allocations', href: '/workspace/allocations' },
+              { label: 'Daily Roll Call', href: '/workspace/attendance' },
+              { label: 'Visitor Passes', href: '/workspace/visitors' },
+            ],
+          },
+          {
+            type: 'group',
+            label: 'Agreements & Dues',
+            items: [
+              { label: 'Rental Agreements', href: '/workspace/agreements' },
+              { label: 'Finances & Dues', href: '/workspace/finance' },
+            ],
+          },
+          {
+            type: 'group',
+            label: 'Operations & Living',
+            items: [
+              { label: 'Operations & Complaints', href: '/workspace/operations' },
+              { label: 'Notice Board', href: '/workspace/notices' },
+              { label: 'Move-Out Inspections', href: '/workspace/move-out' },
+            ],
+          },
+          { type: 'link', label: 'Help & Support', href: '/workspace/support' },
         ];
       case ROLE_KEYS.PLATFORM_MANAGER:
         return [
-          { label: 'City Operations', href: '/workspace' },
-          { label: 'Property Verifications', href: '/workspace/verifications' },
-          { label: 'Owner KYC Review', href: '/workspace/owner-kyc' },
-          { label: 'Marketplace Metrics', href: '/workspace/metrics' },
-          { label: 'Support Tickets', href: '/workspace/support' },
-          { label: 'System Audit Logs', href: '/workspace/audit' },
+          { type: 'link', label: 'City Operations', href: '/workspace' },
+          {
+            type: 'group',
+            label: 'Verifications & KYC',
+            items: [
+              { label: 'Property Verifications', href: '/workspace/verifications' },
+              { label: 'Owner KYC Review', href: '/workspace/owner-kyc' },
+            ],
+          },
+          {
+            type: 'group',
+            label: 'Marketplace & Audits',
+            items: [
+              { label: 'Marketplace Metrics', href: '/workspace/metrics' },
+              { label: 'System Audit Logs', href: '/workspace/audit' },
+            ],
+          },
+          { type: 'link', label: 'Support Tickets', href: '/workspace/support' },
         ];
       case ROLE_KEYS.SUPER_ADMIN:
         return [
-          { label: 'Super Admin Overview', href: '/workspace' },
-          { label: 'User Directory', href: '/workspace/users' },
-          { label: 'Platform Managers', href: '/workspace/platform-managers' },
-          { label: 'Property Verifications', href: '/workspace/verifications' },
-          { label: 'Owner KYC Review', href: '/workspace/owner-kyc' },
-          { label: 'Marketplace Metrics', href: '/workspace/metrics' },
-          { label: 'System Audit Logs', href: '/workspace/audit' },
-          { label: 'Support Tickets', href: '/workspace/support' },
-          { label: 'Platform Settings', href: '/workspace/settings' },
+          { type: 'link', label: 'Super Admin Overview', href: '/workspace' },
+          {
+            type: 'group',
+            label: 'Users & Platform',
+            items: [
+              { label: 'User Directory', href: '/workspace/users' },
+              { label: 'Platform Managers', href: '/workspace/platform-managers' },
+              { label: 'Platform Settings', href: '/workspace/settings' },
+            ],
+          },
+          {
+            type: 'group',
+            label: 'Verifications & Compliance',
+            items: [
+              { label: 'Property Verifications', href: '/workspace/verifications' },
+              { label: 'Owner KYC Review', href: '/workspace/owner-kyc' },
+            ],
+          },
+          {
+            type: 'group',
+            label: 'Analytics & Support',
+            items: [
+              { label: 'Marketplace Metrics', href: '/workspace/metrics' },
+              { label: 'System Audit Logs', href: '/workspace/audit' },
+              { label: 'Support Tickets', href: '/workspace/support' },
+            ],
+          },
         ];
       case ROLE_KEYS.STUDENT_TENANT:
       default:
         return [
-          { label: 'My Resident Hub', href: '/workspace' },
-          { label: 'Explore Hostels', href: '/marketplace' },
-          { label: 'Saved Favorites', href: '/workspace/saved' },
-          { label: 'My Bookings', href: '/workspace/bookings' },
-          { label: 'My Enquiries', href: '/workspace/enquiries' },
-          { label: 'My Visits', href: '/workspace/visits' },
-          { label: 'My Stay & Bed', href: '/workspace/allocations' },
-          { label: 'Rental Agreement', href: '/workspace/agreements' },
-          { label: 'Resident Documents', href: '/workspace/documents' },
-          { label: 'Rent & Invoices', href: '/workspace/finance' },
-          { label: 'Complaints & Requests', href: '/workspace/operations' },
-          { label: 'Notice Board', href: '/workspace/notices' },
-          { label: 'Visitor Passes', href: '/workspace/visitors' },
-          { label: 'My Attendance', href: '/workspace/attendance' },
-          { label: 'Move-Out Request', href: '/workspace/move-out' },
-          { label: 'Help & Support', href: '/workspace/support' },
+          { type: 'link', label: 'My Resident Hub', href: '/workspace' },
+          {
+            type: 'group',
+            label: 'Explore & Bookings',
+            items: [
+              { label: 'Explore Hostels', href: '/marketplace' },
+              { label: 'Saved Favorites', href: '/workspace/saved' },
+              { label: 'My Bookings', href: '/workspace/bookings' },
+              { label: 'My Enquiries', href: '/workspace/enquiries' },
+              { label: 'My Visits', href: '/workspace/visits' },
+            ],
+          },
+          {
+            type: 'group',
+            label: 'Stay & Leases',
+            items: [
+              { label: 'My Stay & Bed', href: '/workspace/allocations' },
+              { label: 'Rental Agreement', href: '/workspace/agreements' },
+              { label: 'Resident Documents', href: '/workspace/documents' },
+              { label: 'Rent & Invoices', href: '/workspace/finance' },
+            ],
+          },
+          {
+            type: 'group',
+            label: 'Hostel Life & Services',
+            items: [
+              { label: 'Complaints & Requests', href: '/workspace/operations' },
+              { label: 'Notice Board', href: '/workspace/notices' },
+              { label: 'Visitor Passes', href: '/workspace/visitors' },
+              { label: 'My Attendance', href: '/workspace/attendance' },
+              { label: 'Move-Out Request', href: '/workspace/move-out' },
+            ],
+          },
+          { type: 'link', label: 'Help & Support', href: '/workspace/support' },
         ];
     }
   };
 
-  const navItems = getNavItems(activeRoleKey);
+  const navEntries = mounted ? getNavEntries(activeRoleKey) : [];
 
   return (
     <div className="min-h-screen bg-[#F5F9FD] flex flex-col text-[#20344D]">
@@ -139,7 +274,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           <div className="flex items-center gap-3 sm:gap-4">
             <Logo size="sm" showBadge={false} />
             <div className="hidden sm:block h-5 w-px bg-[#D8E3EF]" />
-            <RoleBadge roleKey={activeRoleKey} size="sm" />
+            <RoleBadge roleKey={mounted ? activeRoleKey : null} size="sm" />
           </div>
 
           {/* Right: Notification Bell + Workspace Switcher + Profile + UserButton */}
@@ -205,24 +340,101 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           </div>
         </div>
 
-        {/* Sub-navigation Bar for Active Role Context */}
-        <nav className="bg-[#FFFFFF] border-t border-[#D8E3EF] overflow-x-auto scrollbar-none">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-1 sm:gap-2 h-12">
-            {navItems.map((item) => {
-              const isActive =
-                item.href === pathname || (item.href === '/workspace' && pathname === '/workspace');
+        {/* Sub-navigation Bar for Active Role Context with Grouped Domain Dropdowns */}
+        <nav ref={navRef} className="bg-[#FFFFFF] border-t border-[#D8E3EF] relative z-30">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center gap-1.5 sm:gap-2 h-12 overflow-x-auto sm:overflow-visible scrollbar-none">
+            {navEntries.map((entry) => {
+              if (entry.type === 'link') {
+                const isActive =
+                  entry.href === pathname ||
+                  (entry.href === '/workspace' && pathname === '/workspace');
+                return (
+                  <Link
+                    key={entry.label}
+                    href={entry.href}
+                    onClick={() => setOpenDropdown(null)}
+                    className={`text-xs whitespace-nowrap px-3.5 py-1.5 rounded-lg font-medium transition-all ${
+                      isActive
+                        ? 'bg-[#1769AA] text-white font-semibold shadow-xs'
+                        : 'text-[#20344D] hover:text-[#0B1F3A] hover:bg-[#EAF3FB]'
+                    }`}
+                  >
+                    {entry.label}
+                  </Link>
+                );
+              }
+
+              // Group dropdown entry
+              const isGroupActive = entry.items.some(
+                (item) => item.href === pathname
+              );
+              const isOpen = openDropdown === entry.label;
+
               return (
-                <Link
-                  key={item.label}
-                  href={item.href}
-                  className={`text-xs whitespace-nowrap px-3.5 py-1.5 rounded-lg font-medium transition-all ${
-                    isActive
-                      ? 'bg-[#1769AA] text-white font-semibold shadow-xs'
-                      : 'text-[#20344D] hover:text-[#0B1F3A] hover:bg-[#EAF3FB]'
-                  }`}
-                >
-                  {item.label}
-                </Link>
+                <div className="relative" key={entry.label}>
+                  <button
+                    type="button"
+                    onClick={() => setOpenDropdown(isOpen ? null : entry.label)}
+                    aria-expanded={isOpen}
+                    aria-haspopup="true"
+                    className={`text-xs whitespace-nowrap inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg font-medium transition-all ${
+                      isGroupActive
+                        ? 'bg-[#1769AA] text-white font-semibold shadow-xs'
+                        : isOpen
+                        ? 'bg-[#EAF3FB] text-[#0B1F3A] font-semibold'
+                        : 'text-[#20344D] hover:text-[#0B1F3A] hover:bg-[#EAF3FB]'
+                    }`}
+                  >
+                    <span>{entry.label}</span>
+                    <svg
+                      className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                        isOpen ? 'rotate-180 text-current' : 'text-current opacity-70'
+                      }`}
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="2"
+                        d="M19 9l-7 7-7-7"
+                      />
+                    </svg>
+                  </button>
+
+                  {isOpen && (
+                    <div
+                      className="absolute left-0 mt-1.5 w-60 bg-white rounded-xl shadow-xl border border-[#D8E3EF] py-1.5 z-50 animate-in fade-in zoom-in-95 duration-100"
+                      role="menu"
+                    >
+                      <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-[#5A7184] border-b border-[#F0F4F8] mb-1">
+                        {entry.label}
+                      </div>
+                      {entry.items.map((subItem) => {
+                        const isSubActive = subItem.href === pathname;
+                        return (
+                          <Link
+                            key={subItem.label}
+                            href={subItem.href}
+                            onClick={() => setOpenDropdown(null)}
+                            className={`flex items-center justify-between px-3.5 py-2 text-xs transition-colors ${
+                              isSubActive
+                                ? 'bg-[#EAF3FB] text-[#1769AA] font-semibold'
+                                : 'text-[#20344D] hover:bg-[#F5F9FD] hover:text-[#0B1F3A]'
+                            }`}
+                            role="menuitem"
+                          >
+                            <span>{subItem.label}</span>
+                            {isSubActive && (
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#1769AA]" />
+                            )}
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>

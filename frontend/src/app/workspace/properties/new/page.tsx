@@ -272,8 +272,25 @@ export default function NewPropertyPage() {
                     placeholder="e.g. Bengaluru"
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
+                    list="city-suggestions"
                     className="w-full text-sm px-4 py-2.5 rounded-xl border border-[#D8E3EF] bg-[#F5F9FD] focus:bg-white focus:outline-none focus:border-[#1769AA] text-[#0B1F3A]"
                   />
+                  <datalist id="city-suggestions">
+                    <option value="Bengaluru" />
+                    <option value="Delhi" />
+                    <option value="Mumbai" />
+                    <option value="Pune" />
+                    <option value="Chennai" />
+                    <option value="Hyderabad" />
+                    <option value="Kolkata" />
+                    <option value="Noida" />
+                    <option value="Gurugram" />
+                    <option value="Jaipur" />
+                    <option value="Kota" />
+                    <option value="Dehradun" />
+                    <option value="Indore" />
+                    <option value="Ahmedabad" />
+                  </datalist>
                 </div>
               </div>
             </Card>

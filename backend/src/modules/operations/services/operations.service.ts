@@ -6,6 +6,7 @@ import { SYSTEM_PERMISSIONS } from '../../../authorization/permissions';
 import { sanitizeProperty } from '../../properties/services/property.service';
 import { sanitizeOwnerProfile } from '../../owners/services/owner-profile.service';
 import { getProtectedAssetUrl, isCloudinaryConfigured } from '../../../services/cloudinary.service';
+import { buildCitiesRegex, isCityInAssignedScope } from '../../../shared/city-scope.utils';
 import {
   VerificationQueueQueryDto,
   VerificationDecisionDto,
@@ -79,8 +80,11 @@ export class VerificationOperationsService {
     }
 
     if (userContext.activeRole === ROLE_KEYS.PLATFORM_MANAGER) {
-      const assignedCities = userContext.activeRoleAssignment.scopeIds || [];
-      return assignedCities.includes(city);
+      return isCityInAssignedScope(
+        city,
+        userContext.activeRoleAssignment?.scopeIds,
+        userContext.activeRoleAssignment?.scopeType
+      );
     }
 
     return false;
@@ -107,24 +111,24 @@ export class VerificationOperationsService {
       isDeleted: { $ne: true },
     };
 
-    // 2. City scope isolation
+    // 2. City scope isolation (SRS §4.3)
     if (userContext.activeRole === ROLE_KEYS.PLATFORM_MANAGER) {
-      const assignedCities = userContext.activeRoleAssignment.scopeIds || [];
-      if (assignedCities.length === 0) {
-        return {
-          queue: [],
-          pagination: { page, limit, total: 0, totalPages: 0 },
-        };
+      const scopeType = userContext.activeRoleAssignment?.scopeType;
+      const assignedCities = userContext.activeRoleAssignment?.scopeIds || [];
+      if (scopeType !== 'platform_all' && assignedCities.length > 0) {
+        const cityRegex = buildCitiesRegex(assignedCities);
+        if (cityRegex) {
+          mongoFilter.city = cityRegex;
+        }
       }
-      mongoFilter.city = { $in: assignedCities };
     }
 
-    // 3. Status filter: Default to reviewable states (submitted, under_review, changes_requested)
+    // 3. Status filter: Default to reviewable & audit states (submitted, under_review, changes_requested, verified, rejected)
     if (query.status) {
       mongoFilter.verificationStatus = query.status;
     } else {
       mongoFilter.verificationStatus = {
-        $in: ['submitted', 'under_review', 'changes_requested'],
+        $in: ['submitted', 'under_review', 'changes_requested', 'verified', 'rejected'],
       };
     }
 
@@ -132,15 +136,17 @@ export class VerificationOperationsService {
     if (query.city) {
       const requestedCity = query.city.trim();
       if (userContext.activeRole === ROLE_KEYS.PLATFORM_MANAGER) {
-        const assignedCities = userContext.activeRoleAssignment.scopeIds || [];
-        if (!assignedCities.includes(requestedCity)) {
+        if (!this.isCityInScope(userContext, requestedCity)) {
           return {
             queue: [],
             pagination: { page, limit, total: 0, totalPages: 0 },
           };
         }
       }
-      mongoFilter.city = requestedCity;
+      const cityFilterRegex = buildCitiesRegex([requestedCity]);
+      if (cityFilterRegex) {
+        mongoFilter.city = cityFilterRegex;
+      }
     }
 
     // 5. Query execution

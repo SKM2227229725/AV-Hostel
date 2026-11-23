@@ -96,6 +96,80 @@ export async function apiFetch<T>(
   return json.data as T;
 }
 
+export interface ApiEnvelope<T = unknown> {
+  data: T;
+  meta?: {
+    requestId?: string;
+    pagination?: {
+      page: number;
+      limit: number;
+      total: number;
+      totalPages: number;
+    };
+    [key: string]: unknown;
+  };
+}
+
+export async function apiFetchEnvelope<T>(
+  endpoint: string,
+  options: ApiFetchOptions = {}
+): Promise<ApiEnvelope<T>> {
+  const { token, activeRole, headers = {}, ...restOptions } = options;
+
+  const url = endpoint.startsWith('http')
+    ? endpoint
+    : `${API_BASE_URL}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+
+  const requestHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(headers as Record<string, string>),
+  };
+
+  if (token) {
+    requestHeaders['Authorization'] = `Bearer ${token}`;
+  }
+
+  if (activeRole) {
+    requestHeaders['X-Active-Role'] = activeRole;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...restOptions,
+      headers: requestHeaders,
+    });
+  } catch (netErr) {
+    throw new ApiError(
+      netErr instanceof Error ? netErr.message : 'Network error connecting to backend service.',
+      'NETWORK_ERROR',
+      0
+    );
+  }
+
+  let json: ApiResponse<T>;
+  try {
+    json = (await response.json()) as ApiResponse<T>;
+  } catch {
+    throw new ApiError(
+      `Failed to parse response from ${endpoint} (HTTP ${response.status}).`,
+      'INVALID_RESPONSE',
+      response.status
+    );
+  }
+
+  if (!response.ok || !json.success) {
+    const errorCode = json.error?.code || 'HTTP_' + response.status;
+    const errorMessage = json.error?.message || response.statusText || 'Request failed.';
+    throw new ApiError(errorMessage, errorCode, response.status, json.error?.details);
+  }
+
+  return {
+    data: json.data as T,
+    meta: json.meta,
+  };
+}
+
 /**
  * Typed user and workspace API methods.
  */

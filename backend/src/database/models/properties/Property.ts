@@ -212,22 +212,26 @@ const propertySchema = new Schema<IProperty>(
       type: Date,
     },
     verificationDecision: {
-      decision: {
-        type: String,
-        enum: ['approve', 'reject', 'request_changes'],
+      type: {
+        decision: {
+          type: String,
+          enum: ['approve', 'reject', 'request_changes'],
+        },
+        reason: {
+          type: String,
+          trim: true,
+          maxlength: 1000,
+        },
+        decidedBy: {
+          type: Schema.Types.ObjectId,
+          ref: 'User',
+        },
+        decidedAt: {
+          type: Date,
+        },
       },
-      reason: {
-        type: String,
-        trim: true,
-        maxlength: 1000,
-      },
-      decidedBy: {
-        type: Schema.Types.ObjectId,
-        ref: 'User',
-      },
-      decidedAt: {
-        type: Date,
-      },
+      _id: false,
+      default: undefined,
     },
     isDeleted: {
       type: Boolean,

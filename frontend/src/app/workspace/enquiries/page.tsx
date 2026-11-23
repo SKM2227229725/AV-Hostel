@@ -49,8 +49,13 @@ export default function EnquiriesWorkspacePage() {
         activeRoleKey || undefined
       );
 
-      setEnquiries(res.enquiries);
-      setTotal(res.pagination.total);
+      const items = Array.isArray(res)
+        ? res
+        : Array.isArray(res?.enquiries)
+        ? res.enquiries
+        : [];
+      setEnquiries(items);
+      setTotal(res?.pagination?.total ?? items.length);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to retrieve enquiries.');
     } finally {
@@ -212,7 +217,7 @@ export default function EnquiriesWorkspacePage() {
           <div className="p-12 text-center text-xs text-[#5A7184]">
             Loading enquiry records...
           </div>
-        ) : enquiries.length === 0 ? (
+        ) : (enquiries || []).length === 0 ? (
           <Card variant="base" padding="lg" rounded="card" className="text-center py-12 space-y-3">
             <span className="text-4xl block">💬</span>
             <h3 className="text-base font-bold text-[#0B1F3A]">No Enquiries Found</h3>
@@ -224,7 +229,7 @@ export default function EnquiriesWorkspacePage() {
           </Card>
         ) : (
           <div className="space-y-4">
-            {enquiries.map((enq) => (
+            {(enquiries || []).map((enq) => (
               <Card
                 key={enq.id}
                 variant="base"

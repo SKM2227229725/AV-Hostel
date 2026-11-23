@@ -99,7 +99,12 @@ export default function MarketplacePage() {
         const token = await getToken();
         if (!token) return;
         const res = await marketplaceApi.listSavedProperties(token, 1, 100);
-        const ids = new Set(res.savedProperties.map((s) => s.propertyId));
+        const list = Array.isArray(res)
+          ? res
+          : Array.isArray(res?.savedProperties)
+          ? res.savedProperties
+          : [];
+        const ids = new Set(list.map((s) => s.propertyId));
         setSavedPropertyIds(ids);
       } catch {
         // Silently skip if user role is not student

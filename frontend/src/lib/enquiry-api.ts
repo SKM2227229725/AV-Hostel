@@ -3,13 +3,14 @@
  * Aligned with backend /api/v1/enquiries endpoints (SRS §4.5, Table 22).
  */
 
-import { apiFetch } from './api-client';
+import { apiFetch, apiFetchEnvelope } from './api-client';
 import {
   SanitizedEnquiry,
   CreateEnquiryPayload,
   UpdateEnquiryPayload,
   EnquiryQueryOptions,
   EnquiryListResponse,
+  EnquiryPaginationInfo,
 } from '../types/enquiry';
 import { ROLE_KEYS } from '../types/auth';
 
@@ -47,11 +48,26 @@ export const enquiryApi = {
     if (query?.limit) params.set('limit', String(query.limit));
 
     const qs = params.toString();
-    return apiFetch<EnquiryListResponse>(`/api/v1/enquiries${qs ? `?${qs}` : ''}`, {
+    const env = await apiFetchEnvelope<SanitizedEnquiry[]>(`/api/v1/enquiries${qs ? `?${qs}` : ''}`, {
       method: 'GET',
       token,
       activeRole,
     });
+
+    const enquiries = Array.isArray(env.data)
+      ? env.data
+      : Array.isArray((env.data as any)?.enquiries)
+      ? (env.data as any).enquiries
+      : [];
+
+    const pagination = (env.meta?.pagination || (env.data as any)?.pagination || {
+      page: query?.page || 1,
+      limit: query?.limit || 20,
+      total: enquiries.length,
+      totalPages: Math.ceil(enquiries.length / (query?.limit || 20)) || 1,
+    }) as EnquiryPaginationInfo;
+
+    return { enquiries, pagination };
   },
 
   /**
