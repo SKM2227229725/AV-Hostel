@@ -4,9 +4,11 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "next build --webpack",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "node ../backend/node_modules/tsx/dist/cli.mjs --test \"tests/**/*.test.ts\""
   },
   "dependencies": {
     "@clerk/nextjs": "^7.10.7",

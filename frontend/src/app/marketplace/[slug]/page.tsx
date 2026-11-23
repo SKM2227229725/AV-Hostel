@@ -1,0 +1,832 @@
+'use client';
+
+import React, { useState, useEffect, useCallback } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { useAuth } from '@clerk/nextjs';
+import { Navbar } from '../../../components/navigation/Navbar';
+import { Footer } from '../../../components/landing/Footer';
+import { marketplaceApi } from '../../../lib/marketplace-api';
+import { enquiryApi } from '../../../lib/enquiry-api';
+import { visitApi } from '../../../lib/visit-api';
+import { bookingApi } from '../../../lib/booking-api';
+import { formatMinorUnitsToInr } from '../../../lib/format';
+import {
+  MarketplacePropertyDetail,
+} from '../../../types/marketplace';
+import { Card } from '../../../design-system/Card';
+import { Button } from '../../../design-system/Button';
+
+export default function PropertyDetailPage() {
+  const params = useParams();
+  const router = useRouter();
+  const slug = Array.isArray(params.slug) ? params.slug[0] : (params.slug as string);
+
+  const { isSignedIn, getToken } = useAuth();
+
+  const [property, setProperty] = useState<MarketplacePropertyDetail | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [successBanner, setSuccessBanner] = useState<string | null>(null);
+  const [selectedImageIndex, setSelectedImageIndex] = useState(0);
+
+  // Bookmark state
+  const [isSaved, setIsSaved] = useState(false);
+  const [isBookmarkBusy, setIsBookmarkBusy] = useState(false);
+
+  // Modals state
+  const [showEnquiryModal, setShowEnquiryModal] = useState(false);
+  const [enquiryMessage, setEnquiryMessage] = useState('');
+  const [enquiryMoveIn, setEnquiryMoveIn] = useState('');
+  const [isSubmittingEnquiry, setIsSubmittingEnquiry] = useState(false);
+
+  const [showVisitModal, setShowVisitModal] = useState(false);
+  const [visitDateTime, setVisitDateTime] = useState('');
+  const [visitNotes, setVisitNotes] = useState('');
+  const [isSubmittingVisit, setIsSubmittingVisit] = useState(false);
+
+  const [showBookingModal, setShowBookingModal] = useState(false);
+  const [selectedRoomId, setSelectedRoomId] = useState<string>('');
+  const [bookingBedId, setBookingBedId] = useState<string>('');
+  const [bookingStart, setBookingStart] = useState('');
+  const [bookingEnd, setBookingEnd] = useState('');
+  const [bookingNotes, setBookingNotes] = useState('');
+  const [isSubmittingBooking, setIsSubmittingBooking] = useState(false);
+
+  const loadProperty = useCallback(async () => {
+    if (!slug) return;
+    setIsLoading(true);
+    setError(null);
+    try {
+      const data = await marketplaceApi.getPropertyBySlug(slug);
+      setProperty(data);
+      if (data.inventorySummary.roomConfigurations.length > 0) {
+        setSelectedRoomId(data.inventorySummary.roomConfigurations[0].roomId);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load property details.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [slug]);
+
+  useEffect(() => {
+    let ignore = false;
+    queueMicrotask(() => {
+      if (!ignore) {
+        void loadProperty();
+      }
+    });
+    return () => {
+      ignore = true;
+    };
+  }, [loadProperty]);
+
+  // Check if saved
+  useEffect(() => {
+    async function checkSaved() {
+      if (!isSignedIn || !property?.id) return;
+      try {
+        const token = await getToken();
+        if (!token) return;
+        const res = await marketplaceApi.checkIsSaved(token, property.id);
+        setIsSaved(res.isSaved);
+      } catch {
+        // Silently skip
+      }
+    }
+    void checkSaved();
+  }, [isSignedIn, property?.id, getToken]);
+
+  const handleToggleBookmark = async () => {
+    if (!isSignedIn) {
+      alert('Please sign in as a student to bookmark this property.');
+      return;
+    }
+    if (!property?.id) return;
+
+    setIsBookmarkBusy(true);
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication required.');
+
+      if (isSaved) {
+        await marketplaceApi.removeSavedProperty(token, property.id);
+        setIsSaved(false);
+      } else {
+        await marketplaceApi.saveProperty(token, property.id);
+        setIsSaved(true);
+      }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to update bookmark.');
+    } finally {
+      setIsBookmarkBusy(false);
+    }
+  };
+
+  // 1. Submit Enquiry
+  const handleSubmitEnquiry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSignedIn) {
+      alert('Please sign in as a student to submit an enquiry.');
+      return;
+    }
+    if (!property?.id || !enquiryMessage.trim()) return;
+
+    setIsSubmittingEnquiry(true);
+    setError(null);
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication session required.');
+
+      await enquiryApi.createEnquiry(token, {
+        propertyId: property.id,
+        message: enquiryMessage.trim(),
+        preferredMoveInDate: enquiryMoveIn ? new Date(enquiryMoveIn).toISOString() : undefined,
+      });
+
+      setShowEnquiryModal(false);
+      setEnquiryMessage('');
+      setEnquiryMoveIn('');
+      setSuccessBanner('Your enquiry was sent successfully to the hostel manager.');
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to send enquiry.');
+    } finally {
+      setIsSubmittingEnquiry(false);
+    }
+  };
+
+  // 2. Schedule Visit
+  const handleScheduleVisit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSignedIn) {
+      alert('Please sign in as a student to schedule a property visit.');
+      return;
+    }
+    if (!property?.id || !visitDateTime) return;
+
+    setIsSubmittingVisit(true);
+    setError(null);
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication session required.');
+
+      await visitApi.createVisit(token, {
+        propertyId: property.id,
+        requestedAt: new Date(visitDateTime).toISOString(),
+        notes: visitNotes.trim() || undefined,
+      });
+
+      setShowVisitModal(false);
+      setVisitDateTime('');
+      setVisitNotes('');
+      setSuccessBanner('Visit request submitted! The manager will confirm your appointment schedule.');
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to schedule visit.');
+    } finally {
+      setIsSubmittingVisit(false);
+    }
+  };
+
+  // 3. Submit Booking Request
+  const handleSubmitBooking = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSignedIn) {
+      alert('Please sign in as a student to request a bed reservation.');
+      return;
+    }
+    if (!property?.id || !bookingBedId.trim() || !bookingStart || !bookingEnd) {
+      alert('Please specify the bed ID and both start and end reservation dates.');
+      return;
+    }
+
+    const startDate = new Date(bookingStart);
+    const endDate = new Date(bookingEnd);
+    if (endDate.getTime() <= startDate.getTime()) {
+      alert('Reservation end date must be strictly after the start date.');
+      return;
+    }
+
+    setIsSubmittingBooking(true);
+    setError(null);
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication session required.');
+
+      await bookingApi.createBooking(token, {
+        propertyId: property.id,
+        bedId: bookingBedId.trim(),
+        requestedStart: startDate.toISOString(),
+        requestedEnd: endDate.toISOString(),
+        notes: bookingNotes.trim() || undefined,
+      });
+
+      setShowBookingModal(false);
+      setBookingBedId('');
+      setBookingStart('');
+      setBookingEnd('');
+      setBookingNotes('');
+      setSuccessBanner('Booking request submitted! The owner will review your reservation.');
+      router.push('/workspace/bookings');
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to create booking.');
+    } finally {
+      setIsSubmittingBooking(false);
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-[#F5F9FD] flex flex-col">
+        <Navbar />
+        <main className="flex-1 max-w-7xl w-full mx-auto p-8 flex items-center justify-center">
+          <div className="text-center space-y-3">
+            <div className="w-10 h-10 border-4 border-[#1769AA] border-t-transparent rounded-full animate-spin mx-auto" />
+            <p className="text-xs text-[#5A7184]">Loading property listing...</p>
+          </div>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+
+  if (error || !property) {
+    return (
+      <div className="min-h-screen bg-[#F5F9FD] flex flex-col">
+        <Navbar />
+        <main className="flex-1 max-w-3xl w-full mx-auto p-8 flex items-center justify-center">
+          <Card variant="base" padding="lg" rounded="card" className="text-center space-y-4">
+            <span className="text-4xl block">🏚️</span>
+            <h1 className="text-xl font-bold text-[#0B1F3A]">Property Not Found</h1>
+            <p className="text-xs text-[#5A7184]">
+              {error || 'This listing does not exist or has not been published to the marketplace.'}
+            </p>
+            <div className="pt-2">
+              <Button href="/marketplace" variant="primary" size="sm">
+                ← Back to Marketplace
+              </Button>
+            </div>
+          </Card>
+        </main>
+        <Footer />
+      </div>
+    );
+  }
+
+  const activeImage = property.images[selectedImageIndex] || property.images[0];
+
+  return (
+    <div className="min-h-screen bg-[#F5F9FD] flex flex-col text-[#0B1F3A]">
+      <Navbar />
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8">
+        {/* Breadcrumb Navigation */}
+        <div className="flex items-center gap-2 text-xs text-[#5A7184]">
+          <Link href="/marketplace" className="hover:text-[#1769AA]">
+            Marketplace
+          </Link>
+          <span>/</span>
+          <span className="capitalize">{property.city}</span>
+          <span>/</span>
+          <span className="font-semibold text-[#0B1F3A] truncate">{property.name}</span>
+        </div>
+
+        {/* Success Alert Banner */}
+        {successBanner && (
+          <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-800 text-xs flex items-center justify-between shadow-xs">
+            <div className="flex items-center gap-2">
+              <span className="text-base">✅</span>
+              <span>{successBanner}</span>
+            </div>
+            <button onClick={() => setSuccessBanner(null)} className="font-bold text-sm px-2">
+              ✕
+            </button>
+          </div>
+        )}
+
+        {/* Top Header Card */}
+        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6 bg-white p-6 sm:p-8 rounded-3xl border border-[#D8E3EF] shadow-xs">
+          <div className="space-y-3 max-w-3xl">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#1769AA] text-[#1769AA] uppercase tracking-wider">
+                {property.propertyType}
+              </span>
+              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-[#EAF3FB] text-[#1769AA] capitalize">
+                {property.genderCategory} category
+              </span>
+              <span className="text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full flex items-center gap-1">
+                ✓ Verified Property
+              </span>
+            </div>
+
+            <h1 className="text-2xl sm:text-4xl font-extrabold text-[#0B1F3A] tracking-tight">
+              {property.name}
+            </h1>
+
+            <p className="text-xs sm:text-sm text-[#20344D] flex items-center gap-1.5">
+              <span>📍 {property.address}, {property.locality}, {property.city}</span>
+            </p>
+          </div>
+
+          {/* Quick Actions & Bookmark */}
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleBookmark}
+              disabled={isBookmarkBusy}
+              className={`p-3 rounded-2xl border transition-all flex items-center gap-2 text-xs font-semibold ${
+                isSaved
+                  ? 'bg-rose-50 border-rose-200 text-rose-700'
+                  : 'bg-[#F5F9FD] border-[#D8E3EF] text-[#20344D] hover:bg-white'
+              }`}
+            >
+              <span>{isSaved ? '❤️' : '🤍'}</span>
+              <span>{isSaved ? 'Saved' : 'Save'}</span>
+            </button>
+
+            <Button
+              onClick={() => setShowBookingModal(true)}
+              variant="primary"
+              size="md"
+            >
+              Book a Bed
+            </Button>
+          </div>
+        </div>
+
+        {/* Main Grid: Gallery & Details on Left, Conversion Sidebar on Right */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          {/* Left Column (2 Cols) */}
+          <div className="lg:col-span-2 space-y-8">
+            {/* Gallery Showcase */}
+            <Card variant="base" padding="none" rounded="card" className="overflow-hidden border border-[#D8E3EF] shadow-xs">
+              <div className="relative h-72 sm:h-96 md:h-[420px] bg-[#EAF3FB] overflow-hidden flex items-center justify-center">
+                {activeImage?.assetId ? (
+                  /* eslint-disable-next-line @next/next/no-img-element */
+                  <img
+                    src={activeImage.assetId}
+                    alt={activeImage.caption || property.name}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <span className="text-6xl text-[#5A7184]">🏠</span>
+                )}
+                {activeImage?.caption && (
+                  <div className="absolute bottom-3 left-3 bg-[#0B1F3A]/80 backdrop-blur-xs text-white text-xs px-3 py-1 rounded-md">
+                    {activeImage.caption}
+                  </div>
+                )}
+              </div>
+
+              {property.images.length > 1 && (
+                <div className="p-3 bg-white border-t border-[#D8E3EF] flex items-center gap-3 overflow-x-auto">
+                  {property.images.map((img, idx) => (
+                    <button
+                      key={img.id || idx}
+                      type="button"
+                      onClick={() => setSelectedImageIndex(idx)}
+                      className={`relative w-20 h-14 sm:w-24 sm:h-16 rounded-lg overflow-hidden border shrink-0 transition-all ${
+                        selectedImageIndex === idx
+                          ? 'border-[#1769AA] ring-2 ring-[#1769AA]/30'
+                          : 'border-[#D8E3EF] hover:border-[#1769AA]/60 opacity-80 hover:opacity-100'
+                      }`}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={img.assetId}
+                        alt={img.caption || `View ${idx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </Card>
+
+            {/* Description */}
+            {property.description && (
+              <Card variant="base" padding="lg" rounded="card" className="space-y-3">
+                <h2 className="text-base font-bold text-[#0B1F3A] border-b border-[#D8E3EF] pb-2">
+                  About this Property
+                </h2>
+                <p className="text-xs sm:text-sm text-[#20344D] leading-relaxed whitespace-pre-line">
+                  {property.description}
+                </p>
+              </Card>
+            )}
+
+            {/* Available Room Configurations */}
+            <Card variant="base" padding="lg" rounded="card" className="space-y-4">
+              <div className="flex items-center justify-between border-b border-[#D8E3EF] pb-3">
+                <div>
+                  <h2 className="text-base font-bold text-[#0B1F3A]">
+                    Room Types & Sharing Options
+                  </h2>
+                  <p className="text-xs text-[#5A7184] mt-0.5">
+                    Choose an accommodation type matching your occupancy preference.
+                  </p>
+                </div>
+                <span className="text-xs font-semibold text-[#1769AA] bg-[#EAF3FB] px-3 py-1 rounded-full">
+                  {property.availability.availableBeds} Total Beds Free
+                </span>
+              </div>
+
+              {property.inventorySummary.roomConfigurations.length === 0 ? (
+                <p className="text-xs text-[#5A7184] py-4">
+                  Room configuration details will be published shortly by the hostel administrator.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {property.inventorySummary.roomConfigurations.map((room) => (
+                    <div
+                      key={room.roomId}
+                      onClick={() => setSelectedRoomId(room.roomId)}
+                      className={`p-4 rounded-2xl border transition-all cursor-pointer space-y-3 ${
+                        selectedRoomId === room.roomId
+                          ? 'bg-[#EAF3FB]/60 border-[#1769AA] ring-1 ring-[#1769AA]'
+                          : 'bg-[#F5F9FD] border-[#D8E3EF] hover:bg-white'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-[#0B1F3A]">
+                          Room {room.roomNumber}
+                        </span>
+                        <span className="text-[11px] font-semibold text-[#1769AA] bg-white px-2 py-0.5 rounded-full border border-[#D8E3EF]">
+                          {room.sharingType || `${room.capacity}-Sharing`}
+                        </span>
+                      </div>
+
+                      <div className="flex items-baseline justify-between pt-1">
+                        <div>
+                          <span className="text-sm font-extrabold text-[#1769AA]">
+                            {formatMinorUnitsToInr(room.rentAmountMinor)}
+                          </span>
+                          <span className="text-[10px] text-[#5A7184]"> / month</span>
+                        </div>
+                        <span className={`text-[11px] font-bold ${room.availableBeds > 0 ? 'text-emerald-700' : 'text-gray-400'}`}>
+                          {room.availableBeds} beds available
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+
+            {/* Amenities */}
+            {property.amenities && property.amenities.length > 0 && (
+              <Card variant="base" padding="lg" rounded="card" className="space-y-4">
+                <h2 className="text-base font-bold text-[#0B1F3A] border-b border-[#D8E3EF] pb-2">
+                  Hostel Amenities
+                </h2>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {property.amenities.map((item) => (
+                    <div
+                      key={item}
+                      className="p-3 bg-[#F5F9FD] rounded-xl border border-[#D8E3EF] text-xs font-semibold text-[#0B1F3A] flex items-center gap-2"
+                    >
+                      <span className="text-emerald-700 font-bold">✓</span>
+                      <span>{item}</span>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            )}
+
+            {/* House Rules */}
+            {property.rules && property.rules.length > 0 && (
+              <Card variant="base" padding="lg" rounded="card" className="space-y-4">
+                <h2 className="text-base font-bold text-[#0B1F3A] border-b border-[#D8E3EF] pb-2">
+                  House Rules & Policies
+                </h2>
+                <ul className="space-y-2">
+                  {property.rules.map((rule, idx) => (
+                    <li
+                      key={idx}
+                      className="text-xs text-[#20344D] flex items-start gap-2 bg-[#F5F9FD] p-3 rounded-xl border border-[#D8E3EF]"
+                    >
+                      <span className="font-bold text-[#1769AA]">•</span>
+                      <span>{rule}</span>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
+          </div>
+
+          {/* Right Column: Sticky Booking / Conversion Box */}
+          <div className="space-y-6">
+            <Card
+              variant="base"
+              padding="lg"
+              rounded="card"
+              className="sticky top-24 space-y-6 border border-[#1769AA]/20 shadow-md bg-white"
+            >
+              {/* Pricing Overview */}
+              <div className="border-b border-[#D8E3EF] pb-4">
+                <span className="text-[11px] uppercase tracking-wider font-bold text-[#5A7184] block">
+                  Rental Pricing
+                </span>
+                <div className="flex items-baseline gap-1 mt-1">
+                  <span className="text-2xl font-black text-[#1769AA]">
+                    {formatMinorUnitsToInr(property.pricing.minRentAmountMinor)}
+                  </span>
+                  {property.pricing.maxRentAmountMinor > property.pricing.minRentAmountMinor && (
+                    <span className="text-xs text-[#5A7184]">
+                      - {formatMinorUnitsToInr(property.pricing.maxRentAmountMinor)}
+                    </span>
+                  )}
+                  <span className="text-xs text-[#5A7184]">/ month</span>
+                </div>
+                <div className="mt-2 flex items-center gap-2 text-xs">
+                  <span className={`w-2 h-2 rounded-full ${property.availability.hasAvailability ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                  <span className="font-semibold text-[#0B1F3A]">
+                    {property.availability.hasAvailability
+                      ? `${property.availability.availableBeds} beds available`
+                      : 'Currently fully occupied'}
+                  </span>
+                </div>
+              </div>
+
+              {/* CTAs */}
+              <div className="space-y-3">
+                <Button
+                  onClick={() => setShowBookingModal(true)}
+                  variant="primary"
+                  size="lg"
+                  className="w-full text-center justify-center font-bold"
+                >
+                  Book a Bed
+                </Button>
+
+                <Button
+                  onClick={() => setShowVisitModal(true)}
+                  variant="secondary"
+                  size="md"
+                  className="w-full text-center justify-center"
+                >
+                  Schedule a Visit
+                </Button>
+
+                <Button
+                  onClick={() => setShowEnquiryModal(true)}
+                  variant="secondary"
+                  size="md"
+                  className="w-full text-center justify-center"
+                >
+                  Send Enquiry
+                </Button>
+              </div>
+
+              {/* Trust & Guarantee Info */}
+              <div className="pt-4 border-t border-[#D8E3EF] space-y-2 text-xs text-[#5A7184]">
+                <p className="flex items-center gap-1.5">
+                  <span className="text-emerald-700">🔒</span>
+                  <span>Direct landlord booking with no broker fees.</span>
+                </p>
+                <p className="flex items-center gap-1.5">
+                  <span className="text-emerald-700">📄</span>
+                  <span>Standardized digital rent agreements.</span>
+                </p>
+                <p className="flex items-center gap-1.5">
+                  <span className="text-emerald-700">🛡️</span>
+                  <span>Warden oversight and safety verification.</span>
+                </p>
+              </div>
+            </Card>
+          </div>
+        </div>
+      </main>
+
+      {/* ---------------- MODAL 1: SEND ENQUIRY ---------------- */}
+      {showEnquiryModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-5 shadow-2xl border border-[#D8E3EF]">
+            <div className="flex items-center justify-between border-b border-[#D8E3EF] pb-3">
+              <div>
+                <h3 className="text-base font-bold text-[#0B1F3A]">Send Enquiry</h3>
+                <p className="text-xs text-[#5A7184]">Ask questions to {property.name}</p>
+              </div>
+              <button onClick={() => setShowEnquiryModal(false)} className="text-gray-400 hover:text-gray-600 font-bold">
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitEnquiry} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-[#0B1F3A] mb-1">
+                  Message <span className="text-rose-500">*</span>
+                </label>
+                <textarea
+                  required
+                  rows={4}
+                  minLength={2}
+                  maxLength={2000}
+                  value={enquiryMessage}
+                  onChange={(e) => setEnquiryMessage(e.target.value)}
+                  placeholder="e.g. Inquiring about single room availability and meal timings for December..."
+                  className="w-full text-xs p-3 rounded-xl border border-[#D8E3EF] bg-[#F5F9FD] focus:bg-white text-[#0B1F3A] focus:outline-none focus:border-[#1769AA]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#0B1F3A] mb-1">
+                  Preferred Move-in Date (Optional)
+                </label>
+                <input
+                  type="date"
+                  value={enquiryMoveIn}
+                  onChange={(e) => setEnquiryMoveIn(e.target.value)}
+                  className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-[#F5F9FD] text-[#0B1F3A]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#D8E3EF]">
+                <button
+                  type="button"
+                  onClick={() => setShowEnquiryModal(false)}
+                  className="px-4 py-2 text-xs font-semibold text-[#5A7184] hover:text-[#0B1F3A]"
+                >
+                  Cancel
+                </button>
+                <Button type="submit" variant="primary" size="sm" disabled={isSubmittingEnquiry}>
+                  {isSubmittingEnquiry ? 'Sending...' : 'Send Enquiry'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ---------------- MODAL 2: SCHEDULE VISIT ---------------- */}
+      {showVisitModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-5 shadow-2xl border border-[#D8E3EF]">
+            <div className="flex items-center justify-between border-b border-[#D8E3EF] pb-3">
+              <div>
+                <h3 className="text-base font-bold text-[#0B1F3A]">Schedule a Property Visit</h3>
+                <p className="text-xs text-[#5A7184]">Tour {property.name} before booking</p>
+              </div>
+              <button onClick={() => setShowVisitModal(false)} className="text-gray-400 hover:text-gray-600 font-bold">
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleScheduleVisit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-[#0B1F3A] mb-1">
+                  Requested Date & Time <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={visitDateTime}
+                  onChange={(e) => setVisitDateTime(e.target.value)}
+                  className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-[#F5F9FD] text-[#0B1F3A]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#0B1F3A] mb-1">
+                  Visitor Notes / Specific Rooms to Inspect
+                </label>
+                <textarea
+                  rows={3}
+                  maxLength={1000}
+                  value={visitNotes}
+                  onChange={(e) => setVisitNotes(e.target.value)}
+                  placeholder="e.g. Would like to see room 102 and check the Wi-Fi speed..."
+                  className="w-full text-xs p-3 rounded-xl border border-[#D8E3EF] bg-[#F5F9FD] focus:bg-white text-[#0B1F3A] focus:outline-none focus:border-[#1769AA]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#D8E3EF]">
+                <button
+                  type="button"
+                  onClick={() => setShowVisitModal(false)}
+                  className="px-4 py-2 text-xs font-semibold text-[#5A7184] hover:text-[#0B1F3A]"
+                >
+                  Cancel
+                </button>
+                <Button type="submit" variant="primary" size="sm" disabled={isSubmittingVisit}>
+                  {isSubmittingVisit ? 'Requesting...' : 'Request Visit Appointment'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ---------------- MODAL 3: BOOK A BED ---------------- */}
+      {showBookingModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-5 shadow-2xl border border-[#D8E3EF]">
+            <div className="flex items-center justify-between border-b border-[#D8E3EF] pb-3">
+              <div>
+                <h3 className="text-base font-bold text-[#0B1F3A]">Reserve a Bed</h3>
+                <p className="text-xs text-[#5A7184]">Submit booking request for {property.name}</p>
+              </div>
+              <button onClick={() => setShowBookingModal(false)} className="text-gray-400 hover:text-gray-600 font-bold">
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitBooking} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-[#0B1F3A] mb-1">
+                  Selected Room Type
+                </label>
+                <select
+                  value={selectedRoomId}
+                  onChange={(e) => setSelectedRoomId(e.target.value)}
+                  className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-[#F5F9FD] text-[#0B1F3A]"
+                >
+                  {property.inventorySummary.roomConfigurations.map((r) => (
+                    <option key={r.roomId} value={r.roomId}>
+                      Room {r.roomNumber} ({r.sharingType || `${r.capacity}-Sharing`}) —{' '}
+                      {formatMinorUnitsToInr(r.rentAmountMinor)}/mo
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#0B1F3A] mb-1">
+                  Bed Identifier / Code <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={bookingBedId}
+                  onChange={(e) => setBookingBedId(e.target.value)}
+                  placeholder="e.g. 24-character Bed ObjectId"
+                  className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-[#F5F9FD] font-mono text-[#0B1F3A]"
+                />
+                <span className="text-[10px] text-[#5A7184] block mt-1">
+                  Provide the target Bed ID from your preferred room configuration.
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#0B1F3A] mb-1">
+                    Check-in Date <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={bookingStart}
+                    onChange={(e) => setBookingStart(e.target.value)}
+                    className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-[#F5F9FD] text-[#0B1F3A]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#0B1F3A] mb-1">
+                    Check-out Date <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={bookingEnd}
+                    onChange={(e) => setBookingEnd(e.target.value)}
+                    className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-[#F5F9FD] text-[#0B1F3A]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#0B1F3A] mb-1">
+                  Notes / Requests (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={1000}
+                  value={bookingNotes}
+                  onChange={(e) => setBookingNotes(e.target.value)}
+                  placeholder="e.g. First semester college student; arriving by evening."
+                  className="w-full text-xs p-3 rounded-xl border border-[#D8E3EF] bg-[#F5F9FD] text-[#0B1F3A]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#D8E3EF]">
+                <button
+                  type="button"
+                  onClick={() => setShowBookingModal(false)}
+                  className="px-4 py-2 text-xs font-semibold text-[#5A7184] hover:text-[#0B1F3A]"
+                >
+                  Cancel
+                </button>
+                <Button type="submit" variant="primary" size="sm" disabled={isSubmittingBooking}>
+                  {isSubmittingBooking ? 'Submitting...' : 'Submit Booking Request'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <Footer />
+    </div>
+  );
+}

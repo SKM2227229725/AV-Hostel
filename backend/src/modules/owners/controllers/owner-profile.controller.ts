@@ -132,4 +132,83 @@ export class OwnerProfileController {
       next(error);
     }
   }
+
+  /**
+   * GET /api/v1/owner/onboarding/queue
+   * List owner profiles in the onboarding & KYC review queue (SRS §4.2, §4.3).
+   * Accessible by Super Admin and Platform Manager within authorized scope.
+   */
+  public static async listOnboardingQueue(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      const userContext = req.userContext;
+      if (!userContext) {
+        sendError(res, 'UNAUTHORIZED', 'Authentication context required.', 401);
+        return;
+      }
+
+      const query = {
+        status: req.query.status as string | undefined,
+        search: req.query.search as string | undefined,
+        page: req.query.page ? Number(req.query.page) : undefined,
+        limit: req.query.limit ? Number(req.query.limit) : undefined,
+      };
+
+      const result = await OwnerProfileService.listOnboardingQueue(userContext, query);
+      sendSuccess(res, result.items, 200, {
+        pagination: result.pagination,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * POST /api/v1/owner/onboarding/:ownerProfileId/review
+   * Issue an authoritative verification decision on an owner's KYC profile.
+   */
+  public static async reviewOwnerKyc(
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> {
+    try {
+      const userContext = req.userContext;
+      if (!userContext) {
+        sendError(res, 'UNAUTHORIZED', 'Authentication context required.', 401);
+        return;
+      }
+
+      const profileId = Array.isArray(req.params.ownerProfileId)
+        ? req.params.ownerProfileId[0]
+        : req.params.ownerProfileId;
+
+      const { status, reason } = req.body || {};
+      if (!status || !['verified', 'rejected', 'pending'].includes(status)) {
+        sendError(res, 'VALIDATION_ERROR', 'Valid status ("verified", "rejected", "pending") is required.', 400);
+        return;
+      }
+
+      const updated = await OwnerProfileService.reviewOwnerKyc(
+        profileId,
+        status as 'verified' | 'rejected' | 'pending',
+        reason,
+        userContext
+      );
+
+      sendSuccess(res, {
+        message: `Owner KYC status updated to ${status}.`,
+        profile: updated,
+      });
+    } catch (error) {
+      if (error instanceof OwnerProfileNotFoundError) {
+        sendError(res, 'OWNER_PROFILE_NOT_FOUND', error.message, 404);
+        return;
+      }
+      next(error);
+    }
+  }
 }

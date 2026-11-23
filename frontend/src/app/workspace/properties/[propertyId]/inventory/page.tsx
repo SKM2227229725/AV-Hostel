@@ -1,0 +1,1018 @@
+'use client';
+
+import React, { useState, useEffect, useCallback } from 'react';
+import { useParams } from 'next/navigation';
+import { useAuth } from '@clerk/nextjs';
+import { AppShell } from '../../../../../components/shell/AppShell';
+import { usePermissions } from '../../../../../hooks/usePermissions';
+import { propertyApi } from '../../../../../lib/property-api';
+import { inventoryApi } from '../../../../../lib/inventory-api';
+import { formatMinorUnitsToInr, inrToMinorUnits } from '../../../../../lib/format';
+import {
+  Property,
+  Building,
+  Floor,
+  Room,
+  Bed,
+  BedStatus,
+} from '../../../../../types/property';
+import { Card } from '../../../../../design-system/Card';
+import { Badge } from '../../../../../design-system/Badge';
+import { Button } from '../../../../../design-system/Button';
+
+export default function InventoryBuilderPage() {
+  const params = useParams();
+  const propertyId = Array.isArray(params.propertyId)
+    ? params.propertyId[0]
+    : (params.propertyId as string);
+
+  const { getToken } = useAuth();
+  const { isOwner } = usePermissions();
+
+  const [property, setProperty] = useState<Property | null>(null);
+  const [isLoadingProperty, setIsLoadingProperty] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  // Hierarchy Data
+  const [buildings, setBuildings] = useState<Building[]>([]);
+  const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null);
+
+  const [floors, setFloors] = useState<Floor[]>([]);
+  const [selectedFloorId, setSelectedFloorId] = useState<string | null>(null);
+
+  const [rooms, setRooms] = useState<Room[]>([]);
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+
+  const [beds, setBeds] = useState<Bed[]>([]);
+  const [isLoadingInventory, setIsLoadingInventory] = useState(false);
+
+  // Modals / Creation Forms State
+  const [showAddBuilding, setShowAddBuilding] = useState(false);
+  const [newBuildingName, setNewBuildingName] = useState('');
+  const [newBuildingCode, setNewBuildingCode] = useState('');
+
+  const [showAddFloor, setShowAddFloor] = useState(false);
+  const [newFloorName, setNewFloorName] = useState('');
+  const [newFloorLevel, setNewFloorLevel] = useState<number>(0);
+
+  const [showAddRoom, setShowAddRoom] = useState(false);
+  const [newRoomNumber, setNewRoomNumber] = useState('');
+  const [newRoomCapacity, setNewRoomCapacity] = useState<number>(2);
+  const [newRoomSharing, setNewRoomSharing] = useState('Double Sharing');
+
+  const [showAddBed, setShowAddBed] = useState(false);
+  const [newBedCode, setNewBedCode] = useState('');
+  const [newBedStatus, setNewBedStatus] = useState<BedStatus>('available');
+  const [newBedRent, setNewBedRent] = useState<string>('6000');
+  const [newBedDeposit, setNewBedDeposit] = useState<string>('12000');
+
+  // Edit Bed Modal State
+  const [editingBed, setEditingBed] = useState<Bed | null>(null);
+  const [editBedStatus, setEditBedStatus] = useState<BedStatus>('available');
+  const [editBedRent, setEditBedRent] = useState<string>('');
+  const [editBedDeposit, setEditBedDeposit] = useState<string>('');
+
+  // 1. Load Property Details
+  useEffect(() => {
+    async function fetchProperty() {
+      if (!propertyId) return;
+      setIsLoadingProperty(true);
+      try {
+        const token = await getToken();
+        if (!token) throw new Error('Authentication required.');
+        const p = await propertyApi.getProperty(token, propertyId);
+        setProperty(p);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to load property.');
+      } finally {
+        setIsLoadingProperty(false);
+      }
+    }
+    if (isOwner && propertyId) {
+      queueMicrotask(() => {
+        void fetchProperty();
+      });
+    }
+  }, [isOwner, propertyId, getToken]);
+
+  // 2. Load Buildings
+  const loadBuildings = useCallback(async () => {
+    if (!propertyId) return;
+    try {
+      const token = await getToken();
+      if (!token) return;
+      const bList = await inventoryApi.listBuildings(token, propertyId);
+      setBuildings(bList);
+      if (bList.length > 0) {
+        setSelectedBuildingId((prev) =>
+          prev && bList.some((b) => b.id === prev) ? prev : bList[0].id
+        );
+      } else {
+        setSelectedBuildingId(null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load buildings.');
+    }
+  }, [propertyId, getToken]);
+
+  useEffect(() => {
+    if (isOwner && propertyId) {
+      queueMicrotask(() => {
+        void loadBuildings();
+      });
+    }
+  }, [isOwner, propertyId, loadBuildings]);
+
+  // 3. Load Floors when Building changes
+  const loadFloors = useCallback(async () => {
+    if (!propertyId || !selectedBuildingId) {
+      setFloors([]);
+      setSelectedFloorId(null);
+      return;
+    }
+    try {
+      const token = await getToken();
+      if (!token) return;
+      const fList = await inventoryApi.listFloors(token, propertyId, selectedBuildingId);
+      setFloors(fList);
+      if (fList.length > 0) {
+        setSelectedFloorId((prev) =>
+          prev && fList.some((f) => f.id === prev) ? prev : fList[0].id
+        );
+      } else {
+        setSelectedFloorId(null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load floors.');
+    }
+  }, [propertyId, selectedBuildingId, getToken]);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      void loadFloors();
+    });
+  }, [loadFloors]);
+
+  // 4. Load Rooms when Floor changes
+  const loadRooms = useCallback(async () => {
+    if (!propertyId || !selectedFloorId) {
+      setRooms([]);
+      setSelectedRoomId(null);
+      return;
+    }
+    try {
+      const token = await getToken();
+      if (!token) return;
+      const rList = await inventoryApi.listRooms(token, propertyId, {
+        floorId: selectedFloorId,
+      });
+      setRooms(rList);
+      if (rList.length > 0) {
+        setSelectedRoomId((prev) =>
+          prev && rList.some((r) => r.id === prev) ? prev : rList[0].id
+        );
+      } else {
+        setSelectedRoomId(null);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load rooms.');
+    }
+  }, [propertyId, selectedFloorId, getToken]);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      void loadRooms();
+    });
+  }, [loadRooms]);
+
+  // 5. Load Beds when Room changes
+  const loadBeds = useCallback(async () => {
+    if (!propertyId || !selectedRoomId) {
+      setBeds([]);
+      return;
+    }
+    setIsLoadingInventory(true);
+    try {
+      const token = await getToken();
+      if (!token) return;
+      const bList = await inventoryApi.listBeds(token, propertyId, {
+        roomId: selectedRoomId,
+      });
+      setBeds(bList);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load beds.');
+    } finally {
+      setIsLoadingInventory(false);
+    }
+  }, [propertyId, selectedRoomId, getToken]);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      void loadBeds();
+    });
+  }, [loadBeds]);
+
+  // Actions: Add Building
+  const handleCreateBuilding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newBuildingName.trim()) return;
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication required.');
+
+      const res = await inventoryApi.createBuilding(token, propertyId, {
+        name: newBuildingName.trim(),
+        code: newBuildingCode.trim() || undefined,
+      });
+
+      setSuccessMessage('Building added successfully.');
+      setShowAddBuilding(false);
+      setNewBuildingName('');
+      setNewBuildingCode('');
+      await loadBuildings();
+      setSelectedBuildingId(res.building.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add building.');
+    }
+  };
+
+  // Actions: Add Floor
+  const handleCreateFloor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedBuildingId || !newFloorName.trim()) return;
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication required.');
+
+      const res = await inventoryApi.createFloor(token, propertyId, {
+        buildingId: selectedBuildingId,
+        name: newFloorName.trim(),
+        level: Number(newFloorLevel),
+      });
+
+      setSuccessMessage('Floor added successfully.');
+      setShowAddFloor(false);
+      setNewFloorName('');
+      setNewFloorLevel((prev) => prev + 1);
+      await loadFloors();
+      setSelectedFloorId(res.floor.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add floor.');
+    }
+  };
+
+  // Actions: Add Room
+  const handleCreateRoom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedBuildingId || !selectedFloorId || !newRoomNumber.trim()) return;
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication required.');
+
+      const res = await inventoryApi.createRoom(token, propertyId, {
+        buildingId: selectedBuildingId,
+        floorId: selectedFloorId,
+        roomNumber: newRoomNumber.trim(),
+        capacity: Number(newRoomCapacity),
+        sharingType: newRoomSharing.trim() || undefined,
+      });
+
+      setSuccessMessage('Room added successfully.');
+      setShowAddRoom(false);
+      setNewRoomNumber('');
+      await loadRooms();
+      setSelectedRoomId(res.room.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add room.');
+    }
+  };
+
+  // Actions: Add Bed
+  const handleCreateBed = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRoomId || !newBedCode.trim()) return;
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication required.');
+
+      await inventoryApi.createBed(token, propertyId, {
+        roomId: selectedRoomId,
+        bedCode: newBedCode.trim(),
+        status: newBedStatus,
+        rentAmountMinor: inrToMinorUnits(newBedRent),
+        depositAmountMinor: inrToMinorUnits(newBedDeposit),
+      });
+
+      setSuccessMessage('Bed added to room inventory.');
+      setShowAddBed(false);
+      setNewBedCode('');
+      await loadBeds();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add bed.');
+    }
+  };
+
+  // Actions: Update Bed
+  const handleUpdateBed = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingBed) return;
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication required.');
+
+      await inventoryApi.updateBed(token, propertyId, editingBed.id, {
+        status: editBedStatus,
+        rentAmountMinor: inrToMinorUnits(editBedRent),
+        depositAmountMinor: inrToMinorUnits(editBedDeposit),
+      });
+
+      setSuccessMessage('Bed status and pricing updated.');
+      setEditingBed(null);
+      await loadBeds();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update bed.');
+    }
+  };
+
+  // Actions: Delete Bed
+  const handleDeleteBed = async (bedId: string) => {
+    if (!confirm('Are you sure you want to delete this bed?')) return;
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication required.');
+      await inventoryApi.deleteBed(token, propertyId, bedId);
+      setSuccessMessage('Bed removed from room inventory.');
+      await loadBeds();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete bed.');
+    }
+  };
+
+  const getBedStatusBadge = (status: BedStatus) => {
+    switch (status) {
+      case 'available':
+        return <Badge variant="forest">Available</Badge>;
+      case 'held':
+        return <Badge variant="lime">Held</Badge>;
+      case 'occupied':
+        return (
+          <span className="text-[10px] px-2 py-0.5 rounded-full uppercase tracking-wider font-semibold bg-blue-100 text-blue-800">
+            Occupied
+          </span>
+        );
+      case 'maintenance':
+        return (
+          <span className="text-[10px] px-2 py-0.5 rounded-full uppercase tracking-wider font-semibold bg-amber-100 text-amber-800">
+            Maintenance
+          </span>
+        );
+      case 'blocked':
+        return (
+          <span className="text-[10px] px-2 py-0.5 rounded-full uppercase tracking-wider font-semibold bg-rose-100 text-rose-800">
+            Blocked
+          </span>
+        );
+      default:
+        return <Badge variant="neutral">{status}</Badge>;
+    }
+  };
+
+  return (
+    <AppShell>
+      <div className="space-y-8 max-w-6xl">
+        {/* Header Section */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div>
+            <div className="inline-flex items-center gap-2 mb-2">
+              <Badge variant="lime" dot>
+                Inventory Builder
+              </Badge>
+              <span className="text-xs text-[#5A7184] font-mono">
+                Hierarchy: Building → Floor → Room → Bed
+              </span>
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0B1F3A] tracking-tight">
+              {property?.name || 'Property'} — Inventory
+            </h1>
+            <p className="mt-1 text-xs sm:text-sm text-[#20344D]">
+              Configure buildings, floors, rooms, bed codes, and rent pricing for this property.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button
+              href={`/workspace/properties/${propertyId}/edit`}
+              variant="secondary"
+              size="sm"
+            >
+              Property Setup
+            </Button>
+            <Button href="/workspace/properties" variant="secondary" size="sm">
+              ← Property List
+            </Button>
+          </div>
+        </div>
+
+        {/* Feedback Banners */}
+        {error && (
+          <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl text-rose-800 text-sm flex items-start justify-between">
+            <div>
+              <strong className="font-bold">Error: </strong>
+              <span>{error}</span>
+            </div>
+            <button onClick={() => setError(null)} className="text-rose-500 hover:text-rose-700 font-bold ml-3">
+              ✕
+            </button>
+          </div>
+        )}
+
+        {successMessage && (
+          <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-800 text-sm flex items-start justify-between">
+            <div>
+              <strong className="font-bold">Success: </strong>
+              <span>{successMessage}</span>
+            </div>
+            <button onClick={() => setSuccessMessage(null)} className="text-emerald-500 hover:text-emerald-700 font-bold ml-3">
+              ✕
+            </button>
+          </div>
+        )}
+
+        {isLoadingProperty ? (
+          <div className="p-12 text-center text-xs text-[#5A7184]">
+            Loading property and inventory hierarchy...
+          </div>
+        ) : (
+          <div className="space-y-6">
+            {/* TIER 1: BUILDINGS */}
+            <Card variant="base" padding="md" rounded="card" className="space-y-4">
+              <div className="flex items-center justify-between border-b border-[#D8E3EF] pb-3">
+                <div className="flex items-center gap-2">
+                  <span className="w-6 h-6 rounded-full bg-[#1769AA] text-[#1769AA] flex items-center justify-center font-bold text-xs">
+                    1
+                  </span>
+                  <h2 className="text-sm font-bold text-[#0B1F3A]">
+                    Buildings / Blocks ({buildings.length})
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAddBuilding(true)}
+                  className="text-xs font-semibold px-3 py-1.5 rounded-full bg-[#EAF3FB] text-[#1769AA] hover:bg-[#1769AA] hover:text-white transition-colors"
+                >
+                  + Add Building
+                </button>
+              </div>
+
+              {showAddBuilding && (
+                <form
+                  onSubmit={handleCreateBuilding}
+                  className="p-3.5 bg-[#F5F9FD] rounded-2xl border border-[#1769AA]/20 flex flex-wrap items-center gap-3"
+                >
+                  <input
+                    type="text"
+                    required
+                    placeholder="Building name (e.g. Block A, Main Wing)"
+                    value={newBuildingName}
+                    onChange={(e) => setNewBuildingName(e.target.value)}
+                    className="text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A] flex-1 min-w-[200px]"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Code (optional, e.g. BLK-A)"
+                    value={newBuildingCode}
+                    onChange={(e) => setNewBuildingCode(e.target.value)}
+                    className="text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A] w-36"
+                  />
+                  <button
+                    type="submit"
+                    className="text-xs font-semibold px-4 py-2 rounded-xl bg-[#1769AA] text-white hover:bg-[#13568C]"
+                  >
+                    Save Building
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddBuilding(false)}
+                    className="text-xs text-[#5A7184] px-2 py-2"
+                  >
+                    Cancel
+                  </button>
+                </form>
+              )}
+
+              {buildings.length === 0 ? (
+                <div className="p-4 text-center text-xs text-[#5A7184]">
+                  No buildings created yet. Click &quot;+ Add Building&quot; to begin building your inventory.
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {buildings.map((b) => {
+                    const isSelected = b.id === selectedBuildingId;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => setSelectedBuildingId(b.id)}
+                        className={`text-xs px-4 py-2 rounded-xl border transition-all flex items-center gap-2 ${
+                          isSelected
+                            ? 'bg-[#1769AA] text-white border-[#1769AA] font-bold shadow-xs'
+                            : 'bg-white text-[#20344D] border-[#D8E3EF] hover:bg-[#F5F9FD]'
+                        }`}
+                      >
+                        <span>🏢 {b.name}</span>
+                        {b.code && (
+                          <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${isSelected ? 'bg-white/20' : 'bg-gray-100'}`}>
+                            {b.code}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </Card>
+
+            {/* TIER 2: FLOORS */}
+            {selectedBuildingId && (
+              <Card variant="base" padding="md" rounded="card" className="space-y-4">
+                <div className="flex items-center justify-between border-b border-[#D8E3EF] pb-3">
+                  <div className="flex items-center gap-2">
+                    <span className="w-6 h-6 rounded-full bg-[#1769AA] text-[#1769AA] flex items-center justify-center font-bold text-xs">
+                      2
+                    </span>
+                    <h2 className="text-sm font-bold text-[#0B1F3A]">
+                      Floors ({floors.length})
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddFloor(true)}
+                    className="text-xs font-semibold px-3 py-1.5 rounded-full bg-[#EAF3FB] text-[#1769AA] hover:bg-[#1769AA] hover:text-white transition-colors"
+                  >
+                    + Add Floor
+                  </button>
+                </div>
+
+                {showAddFloor && (
+                  <form
+                    onSubmit={handleCreateFloor}
+                    className="p-3.5 bg-[#F5F9FD] rounded-2xl border border-[#1769AA]/20 flex flex-wrap items-center gap-3"
+                  >
+                    <input
+                      type="text"
+                      required
+                      placeholder="Floor name (e.g. 1st Floor, Ground Floor)"
+                      value={newFloorName}
+                      onChange={(e) => setNewFloorName(e.target.value)}
+                      className="text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A] flex-1 min-w-[200px]"
+                    />
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs text-[#5A7184]">Level:</span>
+                      <input
+                        type="number"
+                        required
+                        value={newFloorLevel}
+                        onChange={(e) => setNewFloorLevel(parseInt(e.target.value, 10) || 0)}
+                        className="text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A] w-20"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="text-xs font-semibold px-4 py-2 rounded-xl bg-[#1769AA] text-white hover:bg-[#13568C]"
+                    >
+                      Save Floor
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddFloor(false)}
+                      className="text-xs text-[#5A7184] px-2 py-2"
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
+
+                {floors.length === 0 ? (
+                  <div className="p-4 text-center text-xs text-[#5A7184]">
+                    No floors added to this building yet. Click &quot;+ Add Floor&quot; to continue.
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {floors.map((f) => {
+                      const isSelected = f.id === selectedFloorId;
+                      return (
+                        <button
+                          key={f.id}
+                          type="button"
+                          onClick={() => setSelectedFloorId(f.id)}
+                          className={`text-xs px-3.5 py-1.5 rounded-lg border transition-all ${
+                            isSelected
+                              ? 'bg-[#1769AA] text-[#1769AA] border-[#1769AA] font-bold'
+                              : 'bg-white text-[#20344D] border-[#D8E3EF] hover:bg-[#F5F9FD]'
+                          }`}
+                        >
+                          {f.name} (Lvl {f.level})
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </Card>
+            )}
+
+            {/* TIER 3 & 4: ROOMS & BEDS */}
+            {selectedFloorId && (
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                {/* Rooms Column */}
+                <Card variant="base" padding="md" rounded="card" className="space-y-4">
+                  <div className="flex items-center justify-between border-b border-[#D8E3EF] pb-3">
+                    <div className="flex items-center gap-2">
+                      <span className="w-6 h-6 rounded-full bg-[#1769AA] text-[#1769AA] flex items-center justify-center font-bold text-xs">
+                        3
+                      </span>
+                      <h2 className="text-sm font-bold text-[#0B1F3A]">
+                        Rooms ({rooms.length})
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddRoom(true)}
+                      className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#EAF3FB] text-[#1769AA] hover:bg-[#1769AA] hover:text-white transition-colors"
+                    >
+                      + Room
+                    </button>
+                  </div>
+
+                  {showAddRoom && (
+                    <form
+                      onSubmit={handleCreateRoom}
+                      className="p-3 bg-[#F5F9FD] rounded-xl border border-[#1769AA]/20 space-y-2.5"
+                    >
+                      <div>
+                        <label className="block text-[11px] font-semibold text-[#0B1F3A] mb-1">
+                          Room Number <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="e.g. 101, 204-B"
+                          value={newRoomNumber}
+                          onChange={(e) => setNewRoomNumber(e.target.value)}
+                          className="w-full text-xs px-3 py-1.5 rounded-lg border border-[#D8E3EF] bg-white text-[#0B1F3A]"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#0B1F3A] mb-1">
+                            Capacity
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={50}
+                            value={newRoomCapacity}
+                            onChange={(e) => setNewRoomCapacity(parseInt(e.target.value, 10) || 1)}
+                            className="w-full text-xs px-3 py-1.5 rounded-lg border border-[#D8E3EF] bg-white text-[#0B1F3A]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#0B1F3A] mb-1">
+                            Sharing Type
+                          </label>
+                          <select
+                            value={newRoomSharing}
+                            onChange={(e) => setNewRoomSharing(e.target.value)}
+                            className="w-full text-xs px-2 py-1.5 rounded-lg border border-[#D8E3EF] bg-white text-[#0B1F3A]"
+                          >
+                            <option value="Single Room">Single</option>
+                            <option value="Double Sharing">Double (2)</option>
+                            <option value="Triple Sharing">Triple (3)</option>
+                            <option value="Four Sharing">Four (4)</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setShowAddRoom(false)}
+                          className="text-xs text-[#5A7184] px-2 py-1"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="text-xs font-semibold px-3 py-1 rounded-lg bg-[#1769AA] text-white"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {rooms.length === 0 ? (
+                    <div className="p-4 text-center text-xs text-[#5A7184]">
+                      No rooms added on this floor yet.
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                      {rooms.map((r) => {
+                        const isSelected = r.id === selectedRoomId;
+                        return (
+                          <div
+                            key={r.id}
+                            onClick={() => setSelectedRoomId(r.id)}
+                            className={`p-3 rounded-xl border cursor-pointer transition-all flex items-center justify-between ${
+                              isSelected
+                                ? 'bg-white border-[#1769AA] shadow-xs ring-1 ring-[#1769AA]'
+                                : 'bg-[#F5F9FD] border-[#D8E3EF] hover:bg-white'
+                            }`}
+                          >
+                            <div>
+                              <span className="font-bold text-xs text-[#0B1F3A] block">
+                                Room {r.roomNumber}
+                              </span>
+                              <span className="text-[10px] text-[#5A7184]">
+                                {r.sharingType || `${r.capacity} Bed Capacity`}
+                              </span>
+                            </div>
+                            <span className="text-[11px] font-mono font-bold text-[#1769AA]">
+                              {r.capacity} beds
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </Card>
+
+                {/* Beds Column */}
+                <Card variant="base" padding="md" rounded="card" className="lg:col-span-2 space-y-4">
+                  <div className="flex items-center justify-between border-b border-[#D8E3EF] pb-3">
+                    <div className="flex items-center gap-2">
+                      <span className="w-6 h-6 rounded-full bg-[#1769AA] text-[#1769AA] flex items-center justify-center font-bold text-xs">
+                        4
+                      </span>
+                      <h2 className="text-sm font-bold text-[#0B1F3A]">
+                        Beds Inventory in Selected Room ({beds.length})
+                      </h2>
+                    </div>
+
+                    {selectedRoomId && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAddBed(true)}
+                        className="text-xs font-semibold px-3 py-1.5 rounded-full bg-[#1769AA] text-[#1769AA] hover:bg-[#13568C] transition-colors"
+                      >
+                        + Add Bed
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Add Bed Inline Form */}
+                  {showAddBed && (
+                    <form
+                      onSubmit={handleCreateBed}
+                      className="p-4 bg-[#F5F9FD] rounded-2xl border border-[#1769AA]/20 space-y-3"
+                    >
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-[#1769AA]">
+                        Add Bed to Room
+                      </h3>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#0B1F3A] mb-1">
+                            Bed Code <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="e.g. 101-A, Bed-1"
+                            value={newBedCode}
+                            onChange={(e) => setNewBedCode(e.target.value)}
+                            className="w-full text-xs px-3 py-1.5 rounded-lg border border-[#D8E3EF] bg-white text-[#0B1F3A]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#0B1F3A] mb-1">
+                            Status
+                          </label>
+                          <select
+                            value={newBedStatus}
+                            onChange={(e) => setNewBedStatus(e.target.value as BedStatus)}
+                            className="w-full text-xs px-2 py-1.5 rounded-lg border border-[#D8E3EF] bg-white text-[#0B1F3A]"
+                          >
+                            <option value="available">Available</option>
+                            <option value="held">Held</option>
+                            <option value="occupied">Occupied</option>
+                            <option value="maintenance">Maintenance</option>
+                            <option value="blocked">Blocked</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#0B1F3A] mb-1">
+                            Monthly Rent (₹) <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            type="number"
+                            required
+                            min={0}
+                            placeholder="6000"
+                            value={newBedRent}
+                            onChange={(e) => setNewBedRent(e.target.value)}
+                            className="w-full text-xs px-3 py-1.5 rounded-lg border border-[#D8E3EF] bg-white text-[#0B1F3A]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#0B1F3A] mb-1">
+                            Deposit (₹) <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            type="number"
+                            required
+                            min={0}
+                            placeholder="12000"
+                            value={newBedDeposit}
+                            onChange={(e) => setNewBedDeposit(e.target.value)}
+                            className="w-full text-xs px-3 py-1.5 rounded-lg border border-[#D8E3EF] bg-white text-[#0B1F3A]"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end gap-2 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowAddBed(false)}
+                          className="text-xs text-[#5A7184] px-3 py-1.5"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="text-xs font-semibold px-4 py-1.5 rounded-xl bg-[#1769AA] text-white hover:bg-[#13568C]"
+                        >
+                          Save Bed
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {/* Edit Bed Modal / Box */}
+                  {editingBed && (
+                    <form
+                      onSubmit={handleUpdateBed}
+                      className="p-4 bg-amber-50 rounded-2xl border border-amber-200 space-y-3"
+                    >
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                        Edit Bed: {editingBed.bedCode}
+                      </h3>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#0B1F3A] mb-1">
+                            Status
+                          </label>
+                          <select
+                            value={editBedStatus}
+                            onChange={(e) => setEditBedStatus(e.target.value as BedStatus)}
+                            className="w-full text-xs px-2 py-1.5 rounded-lg border border-[#D8E3EF] bg-white text-[#0B1F3A]"
+                          >
+                            <option value="available">Available</option>
+                            <option value="held">Held</option>
+                            <option value="occupied">Occupied</option>
+                            <option value="maintenance">Maintenance</option>
+                            <option value="blocked">Blocked</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#0B1F3A] mb-1">
+                            Rent Amount (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={editBedRent}
+                            onChange={(e) => setEditBedRent(e.target.value)}
+                            className="w-full text-xs px-3 py-1.5 rounded-lg border border-[#D8E3EF] bg-white text-[#0B1F3A]"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#0B1F3A] mb-1">
+                            Security Deposit (₹)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={editBedDeposit}
+                            onChange={(e) => setEditBedDeposit(e.target.value)}
+                            className="w-full text-xs px-3 py-1.5 rounded-lg border border-[#D8E3EF] bg-white text-[#0B1F3A]"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end gap-2 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingBed(null)}
+                          className="text-xs text-[#5A7184] px-3 py-1.5"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          className="text-xs font-semibold px-4 py-1.5 rounded-xl bg-[#1769AA] text-white hover:bg-[#13568C]"
+                        >
+                          Update Bed
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {!selectedRoomId ? (
+                    <div className="p-8 text-center text-xs text-[#5A7184]">
+                      Select a room on the left to manage bed codes, statuses, and pricing.
+                    </div>
+                  ) : isLoadingInventory ? (
+                    <div className="p-8 text-center text-xs text-[#5A7184]">
+                      Loading room beds...
+                    </div>
+                  ) : beds.length === 0 ? (
+                    <div className="p-8 text-center bg-[#F5F9FD] rounded-2xl border border-dashed border-[#D8E3EF]">
+                      <p className="text-xs text-[#5A7184]">
+                        No beds created in this room yet. Click &quot;+ Add Bed&quot; to assign bed codes and rental pricing.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      {beds.map((b) => (
+                        <div
+                          key={b.id}
+                          className="p-3.5 rounded-2xl border border-[#D8E3EF] bg-[#F5F9FD] space-y-2 hover:bg-white transition-all"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-extrabold text-xs text-[#0B1F3A]">
+                              🛏️ {b.bedCode}
+                            </span>
+                            {getBedStatusBadge(b.status)}
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 text-[11px] pt-1 border-t border-[#D8E3EF]/60">
+                            <div>
+                              <span className="text-[#5A7184] block">Rent</span>
+                              <strong className="text-[#1769AA] font-mono">
+                                {formatMinorUnitsToInr(b.rentAmountMinor)}
+                              </strong>
+                              <span className="text-[10px] text-[#5A7184]">/mo</span>
+                            </div>
+
+                            <div>
+                              <span className="text-[#5A7184] block">Deposit</span>
+                              <strong className="text-[#0B1F3A] font-mono">
+                                {formatMinorUnitsToInr(b.depositAmountMinor)}
+                              </strong>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-end gap-2 pt-1 border-t border-[#D8E3EF]/60">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingBed(b);
+                                setEditBedStatus(b.status);
+                                setEditBedRent(String(b.rentAmountMinor / 100));
+                                setEditBedDeposit(String(b.depositAmountMinor / 100));
+                              }}
+                              className="text-[11px] text-[#1769AA] hover:underline font-semibold"
+                            >
+                              Edit
+                            </button>
+                            <span className="text-gray-300">•</span>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteBed(b.id)}
+                              className="text-[11px] text-rose-600 hover:text-rose-800 font-semibold"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </AppShell>
+  );
+}

@@ -1,0 +1,200 @@
+/**
+ * AV-Hostel Frontend Permission Catalog & Role Mappings
+ * Aligned with backend/src/authorization/permissions.ts and SRS v1.1 §5.2.
+ */
+
+import { RoleKey, ROLE_KEYS } from '../types/auth';
+
+export const SYSTEM_PERMISSIONS = {
+  // Platform & Admin
+  PLATFORM_SETTINGS_VIEW: 'platform.settings.view',
+  PLATFORM_SETTINGS_MANAGE: 'platform.settings.manage',
+  USER_VIEW: 'user.account.view',
+  USER_STATUS_MANAGE: 'user.status.manage',
+  PLATFORM_MANAGER_MANAGE: 'platform.manager.manage',
+
+  // Owner & Property
+  OWNER_PROFILE_CREATE: 'owner.profile.create',
+  OWNER_PROFILE_VIEW: 'owner.profile.view',
+  PROPERTY_CREATE: 'property.listing.create',
+  PROPERTY_EDIT: 'property.listing.edit',
+  PROPERTY_VIEW: 'property.listing.view',
+  PROPERTY_VERIFY: 'property.verification.approve',
+
+  // Inventory
+  INVENTORY_VIEW: 'inventory.bed.view',
+  INVENTORY_MANAGE: 'inventory.bed.manage',
+
+  // Marketplace & Booking
+  MARKETPLACE_SEARCH: 'marketplace.property.search',
+  ENQUIRY_MANAGE: 'enquiry.request.manage',
+  VISIT_MANAGE: 'visit.request.manage',
+  BOOKING_REQUEST: 'booking.reservation.create',
+  BOOKING_VIEW: 'booking.reservation.view',
+  BOOKING_MANAGE: 'booking.reservation.manage',
+
+  // Tenant Lifecycle
+  TENANT_VIEW: 'tenant.profile.view',
+  TENANT_MANAGE: 'tenant.lifecycle.manage',
+  TENANT_ALLOCATION_VIEW: 'tenant.allocation.view',
+  TENANT_ALLOCATION_MANAGE: 'tenant.allocation.manage',
+  ALLOCATION_VIEW: 'tenant.allocation.view',
+  ALLOCATION_MANAGE: 'tenant.allocation.manage',
+  AGREEMENT_MANAGE: 'tenant.agreement.manage',
+  DOCUMENT_UPLOAD: 'tenant.document.upload',
+
+  // Financials
+  FINANCE_INVOICE_VIEW: 'finance.invoice.view',
+  FINANCE_INVOICE_MANAGE: 'finance.invoice.manage',
+  FINANCE_PAYMENT_VIEW: 'finance.payment.view',
+  FINANCE_PAYMENT_CLAIM: 'finance.payment.claim',
+  FINANCE_PAYMENT_VERIFY: 'finance.payment.verify',
+  FINANCE_DEPOSIT_VIEW: 'finance.deposit.view',
+  FINANCE_DEPOSIT_MANAGE: 'finance.deposit.manage',
+
+  // Operations & Maintenance
+  COMPLAINT_CREATE: 'operations.complaint.create',
+  COMPLAINT_VIEW: 'operations.complaint.view',
+  COMPLAINTS_VIEW: 'operations.complaint.view',
+  COMPLAINT_MANAGE: 'operations.complaint.manage',
+  COMPLAINTS_MANAGE: 'operations.complaint.manage',
+  MAINTENANCE_VIEW: 'operations.maintenance.view',
+  MAINTENANCE_MANAGE: 'operations.maintenance.manage',
+
+  // Attendance, Visitors & Notices
+  ATTENDANCE_RECORD: 'operations.attendance.record',
+  ATTENDANCE_VIEW: 'operations.attendance.view',
+  VISITOR_MANAGE: 'operations.visitor.manage',
+  VISITOR_VIEW: 'operations.visitor.view',
+  NOTICE_MANAGE: 'operations.notice.manage',
+  NOTICE_VIEW: 'operations.notice.view',
+  MOVEOUT_MANAGE: 'operations.moveout.manage',
+  MOVEOUT_VIEW: 'operations.moveout.view',
+
+  // Support & Audit
+  SUPPORT_TICKET_MANAGE: 'support.ticket.manage',
+  AUDIT_LOG_VIEW: 'audit.log.view',
+} as const;
+
+export type SystemPermission =
+  (typeof SYSTEM_PERMISSIONS)[keyof typeof SYSTEM_PERMISSIONS];
+
+/**
+ * Baseline permission catalog mapping by primary role key.
+ */
+export const ROLE_DEFAULT_PERMISSIONS: Record<RoleKey, readonly string[]> = {
+  [ROLE_KEYS.SUPER_ADMIN]: ['*'], // Super Admin holds wildcard platform authority
+  [ROLE_KEYS.PLATFORM_MANAGER]: [
+    SYSTEM_PERMISSIONS.PROPERTY_VIEW,
+    SYSTEM_PERMISSIONS.PROPERTY_VERIFY,
+    SYSTEM_PERMISSIONS.OWNER_PROFILE_VIEW,
+    SYSTEM_PERMISSIONS.MARKETPLACE_SEARCH,
+    SYSTEM_PERMISSIONS.SUPPORT_TICKET_MANAGE,
+    SYSTEM_PERMISSIONS.AUDIT_LOG_VIEW,
+  ],
+  [ROLE_KEYS.HOSTEL_OWNER]: [
+    SYSTEM_PERMISSIONS.OWNER_PROFILE_CREATE,
+    SYSTEM_PERMISSIONS.OWNER_PROFILE_VIEW,
+    SYSTEM_PERMISSIONS.PROPERTY_CREATE,
+    SYSTEM_PERMISSIONS.PROPERTY_EDIT,
+    SYSTEM_PERMISSIONS.PROPERTY_VIEW,
+    SYSTEM_PERMISSIONS.INVENTORY_VIEW,
+    SYSTEM_PERMISSIONS.INVENTORY_MANAGE,
+    SYSTEM_PERMISSIONS.BOOKING_VIEW,
+    SYSTEM_PERMISSIONS.BOOKING_MANAGE,
+    SYSTEM_PERMISSIONS.TENANT_VIEW,
+    SYSTEM_PERMISSIONS.TENANT_MANAGE,
+    SYSTEM_PERMISSIONS.TENANT_ALLOCATION_VIEW,
+    SYSTEM_PERMISSIONS.TENANT_ALLOCATION_MANAGE,
+    SYSTEM_PERMISSIONS.ALLOCATION_VIEW,
+    SYSTEM_PERMISSIONS.ALLOCATION_MANAGE,
+    SYSTEM_PERMISSIONS.AGREEMENT_MANAGE,
+    SYSTEM_PERMISSIONS.FINANCE_INVOICE_VIEW,
+    SYSTEM_PERMISSIONS.FINANCE_INVOICE_MANAGE,
+    SYSTEM_PERMISSIONS.FINANCE_PAYMENT_VIEW,
+    SYSTEM_PERMISSIONS.FINANCE_PAYMENT_VERIFY,
+    SYSTEM_PERMISSIONS.FINANCE_DEPOSIT_VIEW,
+    SYSTEM_PERMISSIONS.FINANCE_DEPOSIT_MANAGE,
+    SYSTEM_PERMISSIONS.COMPLAINT_VIEW,
+    SYSTEM_PERMISSIONS.COMPLAINT_MANAGE,
+    SYSTEM_PERMISSIONS.MAINTENANCE_VIEW,
+    SYSTEM_PERMISSIONS.MAINTENANCE_MANAGE,
+    SYSTEM_PERMISSIONS.NOTICE_VIEW,
+    SYSTEM_PERMISSIONS.NOTICE_MANAGE,
+    SYSTEM_PERMISSIONS.VISITOR_VIEW,
+    SYSTEM_PERMISSIONS.VISITOR_MANAGE,
+    SYSTEM_PERMISSIONS.ATTENDANCE_RECORD,
+    SYSTEM_PERMISSIONS.ATTENDANCE_VIEW,
+    SYSTEM_PERMISSIONS.MOVEOUT_VIEW,
+    SYSTEM_PERMISSIONS.MOVEOUT_MANAGE,
+    SYSTEM_PERMISSIONS.AUDIT_LOG_VIEW,
+  ],
+  [ROLE_KEYS.PROPERTY_MANAGER_WARDEN]: [
+    SYSTEM_PERMISSIONS.PROPERTY_VIEW,
+    SYSTEM_PERMISSIONS.INVENTORY_VIEW,
+    SYSTEM_PERMISSIONS.TENANT_VIEW,
+    SYSTEM_PERMISSIONS.TENANT_ALLOCATION_VIEW,
+    SYSTEM_PERMISSIONS.TENANT_ALLOCATION_MANAGE,
+    SYSTEM_PERMISSIONS.ALLOCATION_VIEW,
+    SYSTEM_PERMISSIONS.ALLOCATION_MANAGE,
+    SYSTEM_PERMISSIONS.FINANCE_INVOICE_VIEW,
+    SYSTEM_PERMISSIONS.FINANCE_PAYMENT_VIEW,
+    SYSTEM_PERMISSIONS.FINANCE_DEPOSIT_VIEW,
+    SYSTEM_PERMISSIONS.COMPLAINT_VIEW,
+    SYSTEM_PERMISSIONS.COMPLAINT_MANAGE,
+    SYSTEM_PERMISSIONS.MAINTENANCE_VIEW,
+    SYSTEM_PERMISSIONS.MAINTENANCE_MANAGE,
+    SYSTEM_PERMISSIONS.ATTENDANCE_RECORD,
+    SYSTEM_PERMISSIONS.ATTENDANCE_VIEW,
+    SYSTEM_PERMISSIONS.VISITOR_VIEW,
+    SYSTEM_PERMISSIONS.VISITOR_MANAGE,
+    SYSTEM_PERMISSIONS.NOTICE_VIEW,
+    SYSTEM_PERMISSIONS.NOTICE_MANAGE,
+    SYSTEM_PERMISSIONS.MOVEOUT_VIEW,
+    SYSTEM_PERMISSIONS.MOVEOUT_MANAGE,
+  ],
+  [ROLE_KEYS.STUDENT_TENANT]: [
+    SYSTEM_PERMISSIONS.MARKETPLACE_SEARCH,
+    SYSTEM_PERMISSIONS.ENQUIRY_MANAGE,
+    SYSTEM_PERMISSIONS.VISIT_MANAGE,
+    SYSTEM_PERMISSIONS.BOOKING_REQUEST,
+    SYSTEM_PERMISSIONS.BOOKING_VIEW,
+    SYSTEM_PERMISSIONS.TENANT_VIEW,
+    SYSTEM_PERMISSIONS.TENANT_ALLOCATION_VIEW,
+    SYSTEM_PERMISSIONS.ALLOCATION_VIEW,
+    SYSTEM_PERMISSIONS.AGREEMENT_MANAGE,
+    SYSTEM_PERMISSIONS.DOCUMENT_UPLOAD,
+    SYSTEM_PERMISSIONS.FINANCE_INVOICE_VIEW,
+    SYSTEM_PERMISSIONS.FINANCE_PAYMENT_VIEW,
+    SYSTEM_PERMISSIONS.FINANCE_PAYMENT_CLAIM,
+    SYSTEM_PERMISSIONS.FINANCE_DEPOSIT_VIEW,
+    SYSTEM_PERMISSIONS.COMPLAINT_CREATE,
+    SYSTEM_PERMISSIONS.COMPLAINT_VIEW,
+    SYSTEM_PERMISSIONS.COMPLAINT_MANAGE,
+    SYSTEM_PERMISSIONS.MAINTENANCE_VIEW,
+    SYSTEM_PERMISSIONS.MAINTENANCE_MANAGE,
+    SYSTEM_PERMISSIONS.ATTENDANCE_VIEW,
+    SYSTEM_PERMISSIONS.VISITOR_VIEW,
+    SYSTEM_PERMISSIONS.VISITOR_MANAGE,
+    SYSTEM_PERMISSIONS.NOTICE_VIEW,
+    SYSTEM_PERMISSIONS.MOVEOUT_VIEW,
+  ],
+};
+
+/**
+ * Checks whether an active role holds a given permission key.
+ */
+export function checkPermission(
+  activeRole: RoleKey | null | undefined,
+  requiredPermission: string
+): boolean {
+  if (!activeRole) return false;
+  const rolePermissions = ROLE_DEFAULT_PERMISSIONS[activeRole];
+  if (!rolePermissions) return false;
+
+  if (rolePermissions.includes('*')) {
+    return true; // Super admin wildcard
+  }
+
+  return rolePermissions.includes(requiredPermission);
+}

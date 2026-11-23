@@ -24,7 +24,19 @@ export class MeController {
 
       const requestedRole = (req.headers['x-active-role'] as string | undefined)?.trim();
 
-      const profile = await UserService.getUserProfile(clerkUserId, requestedRole);
+      let profile;
+      try {
+        profile = await UserService.getUserProfile(clerkUserId, requestedRole);
+      } catch (error) {
+        if (error instanceof UserNotProvisionedError) {
+          // Reconcile or create user on first sign-in (SRS §10.1)
+          await UserService.reconcileOrCreateUser(clerkUserId, req.auth?.claims);
+          profile = await UserService.getUserProfile(clerkUserId, requestedRole);
+        } else {
+          throw error;
+        }
+      }
+
       sendSuccess(res, profile);
     } catch (error) {
       if (error instanceof UserNotProvisionedError) {

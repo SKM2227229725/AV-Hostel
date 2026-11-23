@@ -52,7 +52,16 @@ export class VerificationOperationsService {
 
     if (userContext.activeRole === ROLE_KEYS.PLATFORM_MANAGER) {
       const grant = userContext.explicitGrants.get(permissionKey);
-      return Boolean(grant && grant.effect === 'allow');
+      if (grant && grant.effect === 'allow') {
+        return true;
+      }
+
+      // If checking view authority, allow if manager has approve or reject delegation
+      if (permissionKey === SYSTEM_PERMISSIONS.PROPERTY_VERIFICATION_VIEW) {
+        const canApprove = userContext.explicitGrants.get(SYSTEM_PERMISSIONS.PROPERTY_VERIFICATION_APPROVE)?.effect === 'allow';
+        const canReject = userContext.explicitGrants.get(SYSTEM_PERMISSIONS.PROPERTY_VERIFICATION_REJECT)?.effect === 'allow';
+        return Boolean(canApprove || canReject);
+      }
     }
 
     return false;

@@ -1,0 +1,664 @@
+'use client';
+
+import React, { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { useAuth } from '@clerk/nextjs';
+import { useWorkspace } from '../../../../context/WorkspaceContext';
+import { usePermissions } from '../../../../hooks/usePermissions';
+import { tenantApi } from '../../../../lib/tenant-api';
+import { SanitizedTenant, UpdateTenantPayload } from '../../../../types/tenant';
+import { SanitizedTenantDocument, TenantDocumentType, AttachTenantDocumentPayload } from '../../../../types/document';
+import { Card } from '../../../../design-system/Card';
+import { Badge } from '../../../../design-system/Badge';
+import { Button } from '../../../../design-system/Button';
+import { formatDate } from '../../../../lib/format';
+
+export default function TenantDetailPage() {
+  const params = useParams();
+  const tenantId = Array.isArray(params.tenantId) ? params.tenantId[0] : (params.tenantId as string);
+
+  const { getToken } = useAuth();
+  const { activeRoleKey } = useWorkspace();
+  const { isOwner, isWarden } = usePermissions();
+  const canManage = isOwner || isWarden;
+
+  const [tenant, setTenant] = useState<SanitizedTenant | null>(null);
+  const [documents, setDocuments] = useState<SanitizedTenantDocument[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  // Edit Profile Snapshot Modal
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [editFullName, setEditFullName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editIdProofType, setEditIdProofType] = useState('aadhaar');
+  const [editIdProofNumber, setEditIdProofNumber] = useState('');
+  const [editEmergencyName, setEditEmergencyName] = useState('');
+  const [editEmergencyRel, setEditEmergencyRel] = useState('Parent');
+  const [editEmergencyPhone, setEditEmergencyPhone] = useState('');
+  const [isUpdating, setIsUpdating] = useState(false);
+
+  // Upload Document Modal
+  const [showUploadModal, setShowUploadModal] = useState(false);
+  const [docType, setDocType] = useState<TenantDocumentType>('id_proof');
+  const [docPublicId, setDocPublicId] = useState('');
+  const [docFileName, setDocFileName] = useState('');
+  const [isUploading, setIsUploading] = useState(false);
+
+  // Fetch Tenant & Documents
+  const loadTenantData = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication required.');
+
+      const [tenantData, docsData] = await Promise.all([
+        tenantApi.getTenant(token, tenantId, activeRoleKey || undefined),
+        tenantApi.listTenantDocuments(token, tenantId, activeRoleKey || undefined).catch(() => []),
+      ]);
+
+      setTenant(tenantData);
+      setDocuments(docsData);
+
+      // Populate edit fields
+      setEditFullName(tenantData.profileSnapshot.fullName);
+      setEditEmail(tenantData.profileSnapshot.email);
+      setEditPhone(tenantData.profileSnapshot.phone || '');
+      setEditIdProofType(tenantData.profileSnapshot.idProofType || 'aadhaar');
+      setEditIdProofNumber(tenantData.profileSnapshot.idProofNumber || '');
+      setEditEmergencyName(tenantData.emergencyContact?.name || '');
+      setEditEmergencyRel(tenantData.emergencyContact?.relationship || 'Parent');
+      setEditEmergencyPhone(tenantData.emergencyContact?.phone || '');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load tenant record.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [getToken, tenantId, activeRoleKey]);
+
+  useEffect(() => {
+    let ignore = false;
+    queueMicrotask(() => {
+      if (!ignore) {
+        void loadTenantData();
+      }
+    });
+    return () => {
+      ignore = true;
+    };
+  }, [loadTenantData]);
+
+  // Handle Edit Profile
+  const handleUpdateProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsUpdating(true);
+    setError(null);
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication required.');
+
+      const payload: UpdateTenantPayload = {
+        profileSnapshot: {
+          fullName: editFullName.trim(),
+          email: editEmail.trim(),
+          phone: editPhone.trim() || undefined,
+          idProofType: editIdProofType,
+          idProofNumber: editIdProofNumber.trim() || undefined,
+        },
+        emergencyContact: editEmergencyName.trim()
+          ? {
+              name: editEmergencyName.trim(),
+              relationship: editEmergencyRel.trim(),
+              phone: editEmergencyPhone.trim() || undefined,
+            }
+          : undefined,
+      };
+
+      const res = await tenantApi.updateTenant(token, tenantId, payload, activeRoleKey || undefined);
+      setTenant(res.tenant);
+      setSuccessMessage('Tenant profile updated successfully.');
+      setShowEditModal(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update tenant profile.');
+    } finally {
+      setIsUpdating(false);
+    }
+  };
+
+  // Handle Attach Document
+  const handleAttachDocument = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!docPublicId.trim()) {
+      setError('Please provide a document reference / Cloudinary public ID.');
+      return;
+    }
+
+    setIsUploading(true);
+    setError(null);
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication required.');
+
+      const payload: AttachTenantDocumentPayload = {
+        documentType: docType,
+        cloudinaryPublicId: docPublicId.trim(),
+        originalFilename: docFileName.trim() || `${docType}_document.pdf`,
+        format: 'pdf',
+      };
+
+      await tenantApi.attachTenantDocument(token, tenantId, payload, activeRoleKey || undefined);
+      setSuccessMessage('Document attached successfully.');
+      setShowUploadModal(false);
+      setDocPublicId('');
+      setDocFileName('');
+
+      // Refresh documents
+      const updatedDocs = await tenantApi.listTenantDocuments(token, tenantId, activeRoleKey || undefined);
+      setDocuments(updatedDocs);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to attach document.');
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  // Handle View / Secure Access Document
+  const handleViewDocument = async (docId: string) => {
+    setError(null);
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication required.');
+
+      const access = await tenantApi.getTenantDocumentAccess(token, tenantId, docId, activeRoleKey || undefined);
+      if (access?.accessUrl) {
+        window.open(access.accessUrl, '_blank', 'noopener,noreferrer');
+      } else {
+        setError('Secure document access URL was not returned.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to generate document access link.');
+    }
+  };
+
+  // Handle Delete Document
+  const handleDeleteDocument = async (docId: string) => {
+    if (!confirm('Are you sure you want to remove this document reference?')) return;
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Authentication required.');
+
+      await tenantApi.deleteTenantDocument(token, tenantId, docId, activeRoleKey || undefined);
+      setSuccessMessage('Document reference deleted successfully.');
+      setDocuments((prev) => prev.filter((d) => d.id !== docId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete document.');
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="p-12 text-center text-[#5A7184] text-sm animate-pulse">
+        Loading tenant record and documents...
+      </div>
+    );
+  }
+
+  if (!tenant) {
+    return (
+      <Card variant="base" padding="lg" rounded="card" className="text-center py-12 space-y-4">
+        <h2 className="text-lg font-bold text-[#0B1F3A]">Tenant Record Not Found</h2>
+        <p className="text-xs text-[#5A7184]">
+          The requested resident record could not be found or you do not have permission to view it.
+        </p>
+        <Button href="/workspace/tenants" variant="secondary" size="sm">
+          ← Return to Tenant Directory
+        </Button>
+      </Card>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Breadcrumb Navigation */}
+      <div className="flex items-center gap-2 text-xs text-[#5A7184]">
+        <Link href="/workspace/tenants" className="hover:text-[#1769AA]">
+          Tenants
+        </Link>
+        <span>/</span>
+        <span className="text-[#0B1F3A] font-semibold">{tenant.profileSnapshot.fullName}</span>
+      </div>
+
+      {/* Header Card */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <div className="inline-flex items-center gap-2 mb-1">
+            <Badge variant="lime" dot>
+              {tenant.status.toUpperCase()}
+            </Badge>
+            <span className="text-xs text-[#5A7184]">ID: {tenant.id.substring(0, 10)}...</span>
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0B1F3A] tracking-tight">
+            {tenant.profileSnapshot.fullName}
+          </h1>
+          <p className="text-xs sm:text-sm text-[#20344D] mt-0.5">
+            Registered resident at <span className="font-semibold text-[#0B1F3A]">{tenant.property?.name || 'Assigned Property'}</span> ({tenant.property?.city})
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setShowEditModal(true)}
+          >
+            Edit Profile
+          </Button>
+
+          {canManage && !tenant.activeAllocation && (
+            <Button
+              href={`/workspace/allocations?tenantId=${tenant.id}&propertyId=${tenant.propertyId}`}
+              variant="primary"
+              size="sm"
+            >
+              Allocate Bed
+            </Button>
+          )}
+
+          {canManage && (
+            <Button
+              href={`/workspace/agreements?tenantId=${tenant.id}&propertyId=${tenant.propertyId}`}
+              variant="secondary"
+              size="sm"
+            >
+              Manage Agreements
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Success / Error Alerts */}
+      {successMessage && (
+        <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs flex justify-between items-center">
+          <span>{successMessage}</span>
+          <button onClick={() => setSuccessMessage(null)} className="font-bold hover:underline">
+            ✕
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs flex justify-between items-center">
+          <span>{error}</span>
+          <button onClick={() => setError(null)} className="font-bold hover:underline">
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Profile Overview & Stay Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        {/* Personal Details */}
+        <Card variant="base" padding="md" rounded="card" className="space-y-3">
+          <h3 className="font-bold text-sm text-[#0B1F3A] border-b border-[#EAF3FB] pb-2">
+            Personal Information
+          </h3>
+          <div className="space-y-2 text-xs">
+            <div>
+              <span className="text-[#5A7184] block text-[11px] uppercase tracking-wider">Email Address</span>
+              <span className="font-medium text-[#0B1F3A]">{tenant.profileSnapshot.email}</span>
+            </div>
+            <div>
+              <span className="text-[#5A7184] block text-[11px] uppercase tracking-wider">Phone Number</span>
+              <span className="font-medium text-[#0B1F3A]">{tenant.profileSnapshot.phone || 'Not provided'}</span>
+            </div>
+            <div>
+              <span className="text-[#5A7184] block text-[11px] uppercase tracking-wider">ID Proof ({tenant.profileSnapshot.idProofType || 'Identity'})</span>
+              <span className="font-mono text-[#0B1F3A]">{tenant.profileSnapshot.idProofNumber || 'Not recorded'}</span>
+            </div>
+          </div>
+        </Card>
+
+        {/* Emergency Contact */}
+        <Card variant="base" padding="md" rounded="card" className="space-y-3">
+          <h3 className="font-bold text-sm text-[#0B1F3A] border-b border-[#EAF3FB] pb-2">
+            Emergency Contact
+          </h3>
+          <div className="space-y-2 text-xs">
+            <div>
+              <span className="text-[#5A7184] block text-[11px] uppercase tracking-wider">Contact Person</span>
+              <span className="font-medium text-[#0B1F3A]">{tenant.emergencyContact?.name || 'None listed'}</span>
+            </div>
+            <div>
+              <span className="text-[#5A7184] block text-[11px] uppercase tracking-wider">Relationship</span>
+              <span className="font-medium text-[#0B1F3A]">{tenant.emergencyContact?.relationship || 'N/A'}</span>
+            </div>
+            <div>
+              <span className="text-[#5A7184] block text-[11px] uppercase tracking-wider">Emergency Phone</span>
+              <span className="font-medium text-[#0B1F3A]">{tenant.emergencyContact?.phone || 'Not provided'}</span>
+            </div>
+          </div>
+        </Card>
+
+        {/* Current Stay & Bed Allocation */}
+        <Card variant="base" padding="md" rounded="card" className="space-y-3">
+          <h3 className="font-bold text-sm text-[#0B1F3A] border-b border-[#EAF3FB] pb-2">
+            Active Accommodation
+          </h3>
+          <div className="space-y-2 text-xs">
+            <div>
+              <span className="text-[#5A7184] block text-[11px] uppercase tracking-wider">Property</span>
+              <span className="font-medium text-[#0B1F3A]">{tenant.property?.name}</span>
+            </div>
+            <div>
+              <span className="text-[#5A7184] block text-[11px] uppercase tracking-wider">Bed Assignment</span>
+              <span className="font-bold text-[#1769AA]">
+                {tenant.activeAllocation ? `Bed ${tenant.activeAllocation.bedId.substring(0, 8)}...` : 'No active bed allocated'}
+              </span>
+            </div>
+            <div>
+              <span className="text-[#5A7184] block text-[11px] uppercase tracking-wider">Onboarding Date</span>
+              <span className="text-[#5A7184]">{formatDate(tenant.createdAt)}</span>
+            </div>
+          </div>
+        </Card>
+      </div>
+
+      {/* Tenant KYC & Documents Section */}
+      <Card variant="base" padding="lg" rounded="card" className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#EAF3FB] pb-4">
+          <div>
+            <h3 className="text-base font-bold text-[#0B1F3A]">Resident Documents & KYC</h3>
+            <p className="text-xs text-[#5A7184] mt-0.5">
+              Securely stored identity verification documents, college records, and agreement forms.
+            </p>
+          </div>
+
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => setShowUploadModal(true)}
+          >
+            Attach Document
+          </Button>
+        </div>
+
+        {documents.length === 0 ? (
+          <div className="text-center py-8 text-xs text-[#5A7184] space-y-2">
+            <p>No documents currently attached to this resident record.</p>
+            <p className="text-[11px]">Click &quot;Attach Document&quot; to register government ID or admission records.</p>
+          </div>
+        ) : (
+          <div className="divide-y divide-[#EAF3FB]">
+            {documents.map((doc) => (
+              <div
+                key={doc.id}
+                className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-[#0B1F3A] capitalize">
+                      {doc.documentType.replace('_', ' ')}
+                    </span>
+                    <span
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
+                        doc.verificationStatus === 'verified'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : doc.verificationStatus === 'rejected'
+                          ? 'bg-rose-100 text-rose-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {doc.verificationStatus.toUpperCase()}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#5A7184]">
+                    File: <span className="font-mono">{doc.originalFilename || doc.cloudinaryPublicId}</span> • Uploaded {formatDate(doc.createdAt)}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handleViewDocument(doc.id)}
+                    className="text-xs font-bold text-[#1769AA] bg-[#EAF3FB] hover:bg-[#D8E3EF] px-3 py-1.5 rounded-lg transition"
+                  >
+                    View / Download ↗
+                  </button>
+
+                  <button
+                    onClick={() => handleDeleteDocument(doc.id)}
+                    className="text-xs font-semibold text-rose-600 hover:text-rose-800 hover:bg-rose-50 px-2 py-1.5 rounded-lg transition"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {/* Edit Profile Modal */}
+      {showEditModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-[#D8E3EF] space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-[#D8E3EF] pb-3">
+              <h2 className="text-base font-bold text-[#0B1F3A]">Edit Resident Profile</h2>
+              <button
+                onClick={() => setShowEditModal(false)}
+                className="text-[#5A7184] hover:text-[#0B1F3A] font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateProfile} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-[#20344D] uppercase tracking-wider mb-1">
+                  Full Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editFullName}
+                  onChange={(e) => setEditFullName(e.target.value)}
+                  className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A] focus:outline-none focus:border-[#1769AA]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#20344D] uppercase tracking-wider mb-1">
+                  Email Address *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value)}
+                  className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A] focus:outline-none focus:border-[#1769AA]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#20344D] uppercase tracking-wider mb-1">
+                  Phone Number
+                </label>
+                <input
+                  type="text"
+                  value={editPhone}
+                  onChange={(e) => setEditPhone(e.target.value)}
+                  className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A] focus:outline-none focus:border-[#1769AA]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-[#20344D] uppercase tracking-wider mb-1">
+                    ID Proof Type
+                  </label>
+                  <select
+                    value={editIdProofType}
+                    onChange={(e) => setEditIdProofType(e.target.value)}
+                    className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A] focus:outline-none focus:border-[#1769AA]"
+                  >
+                    <option value="aadhaar">Aadhaar Card</option>
+                    <option value="passport">Passport</option>
+                    <option value="voter_id">Voter ID</option>
+                    <option value="driving_license">Driving License</option>
+                    <option value="college_id">College ID</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#20344D] uppercase tracking-wider mb-1">
+                    ID Proof Number
+                  </label>
+                  <input
+                    type="text"
+                    value={editIdProofNumber}
+                    onChange={(e) => setEditIdProofNumber(e.target.value)}
+                    className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A] focus:outline-none focus:border-[#1769AA]"
+                  />
+                </div>
+              </div>
+
+              <div className="border-t border-[#EAF3FB] pt-3">
+                <span className="block text-xs font-bold text-[#1769AA] mb-2 uppercase tracking-wider">
+                  Emergency Contact
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={editEmergencyName}
+                    onChange={(e) => setEditEmergencyName(e.target.value)}
+                    placeholder="Contact Name"
+                    className="text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A] focus:outline-none focus:border-[#1769AA]"
+                  />
+                  <input
+                    type="text"
+                    value={editEmergencyRel}
+                    onChange={(e) => setEditEmergencyRel(e.target.value)}
+                    placeholder="Relationship"
+                    className="text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A] focus:outline-none focus:border-[#1769AA]"
+                  />
+                  <input
+                    type="text"
+                    value={editEmergencyPhone}
+                    onChange={(e) => setEditEmergencyPhone(e.target.value)}
+                    placeholder="Contact Phone"
+                    className="text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A] focus:outline-none focus:border-[#1769AA]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#D8E3EF]">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setShowEditModal(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={isUpdating}
+                >
+                  {isUpdating ? 'Saving...' : 'Save Changes'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Attach Document Modal */}
+      {showUploadModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-[#D8E3EF] space-y-4">
+            <div className="flex items-center justify-between border-b border-[#D8E3EF] pb-3">
+              <h2 className="text-base font-bold text-[#0B1F3A]">Attach Resident Document</h2>
+              <button
+                onClick={() => setShowUploadModal(false)}
+                className="text-[#5A7184] hover:text-[#0B1F3A] font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleAttachDocument} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-[#20344D] uppercase tracking-wider mb-1">
+                  Document Type *
+                </label>
+                <select
+                  value={docType}
+                  onChange={(e) => setDocType(e.target.value as TenantDocumentType)}
+                  className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A] focus:outline-none focus:border-[#1769AA]"
+                >
+                  <option value="id_proof">Government ID Proof (Aadhaar / Passport)</option>
+                  <option value="college_id">College / University ID</option>
+                  <option value="admission_letter">Admission Letter</option>
+                  <option value="police_verification">Police Verification Form</option>
+                  <option value="agreement">Rental Agreement Copy</option>
+                  <option value="other">Other Document</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#20344D] uppercase tracking-wider mb-1">
+                  Cloudinary Public ID / Asset Key *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={docPublicId}
+                  onChange={(e) => setDocPublicId(e.target.value)}
+                  placeholder="e.g. docs/tenant_aadhaar_card"
+                  className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A] focus:outline-none focus:border-[#1769AA]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#20344D] uppercase tracking-wider mb-1">
+                  File Display Name
+                </label>
+                <input
+                  type="text"
+                  value={docFileName}
+                  onChange={(e) => setDocFileName(e.target.value)}
+                  placeholder="e.g. Aadhaar_Front_Back.pdf"
+                  className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A] focus:outline-none focus:border-[#1769AA]"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-[#D8E3EF]">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setShowUploadModal(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={isUploading}
+                >
+                  {isUploading ? 'Attaching...' : 'Attach Document'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

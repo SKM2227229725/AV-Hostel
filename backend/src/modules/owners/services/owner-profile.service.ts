@@ -5,7 +5,11 @@ import {
   OwnerVerificationStatus,
 } from '../../../database/models/owners/OwnerProfile';
 import { UserRoleAssignmentModel, RoleModel } from '../../../database/models/access-control';
+import { UserModel } from '../../../database/models/users/User';
+import { PropertyModel } from '../../../database/models/properties/Property';
+import { AuditLogModel } from '../../../database/models/audit/AuditLog';
 import { ROLE_KEYS, UserAuthorizationContext } from '../../../authorization/types';
+import { SYSTEM_PERMISSIONS } from '../../../authorization/permissions';
 import {
   SanitizedOwnerProfile,
   OnboardingStateSummary,
@@ -215,5 +219,172 @@ export class OwnerProfileService {
       verificationStatus: profile.verificationStatus,
       isVerified: profile.verificationStatus === 'verified',
     };
+  }
+
+  /**
+   * List owner profiles in the onboarding and KYC verification queue (SRS §4.2, §4.3).
+   * Filtered by municipal city scope for Platform Manager, or global for Super Admin.
+   */
+  public static async listOnboardingQueue(
+    userContext: UserAuthorizationContext,
+    query: { status?: string; search?: string; page?: number; limit?: number } = {}
+  ): Promise<{
+    items: Array<SanitizedOwnerProfile & { user?: { email: string; fullName?: string; phone?: string; status: string }; propertiesCount: number }>;
+    pagination: { page: number; limit: number; total: number; totalPages: number };
+  }> {
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.max(1, Math.min(100, Number(query.limit) || 20));
+    const skip = (page - 1) * limit;
+
+    const filter: Record<string, any> = {};
+
+    // 1. Scope isolation: Platform Manager strictly limited to assigned cities
+    if (userContext.activeRole === ROLE_KEYS.PLATFORM_MANAGER) {
+      const assignedCities = userContext.activeRoleAssignment.scopeIds || [];
+      if (assignedCities.length === 0) {
+        return { items: [], pagination: { page, limit, total: 0, totalPages: 0 } };
+      }
+
+      // Match owners whose contact city is in assigned cities OR who own properties in assigned cities
+      const matchingProperties = await PropertyModel.find({
+        city: { $in: assignedCities },
+        isDeleted: { $ne: true },
+      }).select('ownerId').lean();
+
+      const ownerUserIdsFromProps = matchingProperties.map((p) => p.ownerId);
+
+      filter.$or = [
+        { 'contact.city': { $in: assignedCities } },
+        { userId: { $in: ownerUserIdsFromProps } },
+      ];
+    }
+
+    // 2. Status filter
+    if (query.status && query.status !== 'all') {
+      filter.verificationStatus = query.status;
+    }
+
+    // 3. Search query
+    if (query.search && query.search.trim()) {
+      const searchRegex = new RegExp(query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      const searchCondition = {
+        $or: [
+          { businessName: { $regex: searchRegex } },
+          { 'contact.email': { $regex: searchRegex } },
+          { 'contact.phone': { $regex: searchRegex } },
+          { 'contact.city': { $regex: searchRegex } },
+        ],
+      };
+
+      if (filter.$or) {
+        filter.$and = [{ $or: filter.$or }, searchCondition];
+        delete filter.$or;
+      } else {
+        filter.$or = searchCondition.$or;
+      }
+    }
+
+    const [total, profileDocs] = await Promise.all([
+      OwnerProfileModel.countDocuments(filter),
+      OwnerProfileModel.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+    ]);
+
+    const userIds = profileDocs.map((p) => p.userId);
+    const [userDocs, propertyCounts] = await Promise.all([
+      UserModel.find({ _id: { $in: userIds } }).select('_id email fullName phone status').lean(),
+      PropertyModel.aggregate<{ _id: Types.ObjectId; count: number }>([
+        { $match: { ownerId: { $in: userIds }, isDeleted: { $ne: true } } },
+        { $group: { _id: '$ownerId', count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const userMap = new Map<string, any>(userDocs.map((u) => [u._id.toString(), u]));
+    const propCountMap = new Map<string, number>(propertyCounts.map((pc) => [pc._id.toString(), pc.count]));
+
+    const items = profileDocs.map((doc) => {
+      const sanitized = sanitizeOwnerProfile(doc as any);
+      const user = userMap.get(doc.userId.toString());
+      return {
+        ...sanitized,
+        user: user
+          ? {
+              email: user.email,
+              fullName: user.fullName || undefined,
+              phone: user.phone || undefined,
+              status: user.status,
+            }
+          : undefined,
+        propertiesCount: propCountMap.get(doc.userId.toString()) || 0,
+      };
+    });
+
+    const totalPages = Math.ceil(total / limit) || 0;
+
+    return {
+      items,
+      pagination: { page, limit, total, totalPages },
+    };
+  }
+
+  /**
+   * Issue an authoritative verification decision on an owner's KYC profile (SRS §4.2, §4.3).
+   */
+  public static async reviewOwnerKyc(
+    profileId: string,
+    newStatus: 'verified' | 'rejected' | 'pending',
+    reason: string | undefined,
+    userContext: UserAuthorizationContext
+  ): Promise<SanitizedOwnerProfile> {
+    if (!Types.ObjectId.isValid(profileId)) {
+      throw new OwnerProfileNotFoundError('Invalid owner profile ID.');
+    }
+
+    const profile = await OwnerProfileModel.findById(profileId);
+    if (!profile) {
+      throw new OwnerProfileNotFoundError();
+    }
+
+    // Scope check for Platform Manager
+    if (userContext.activeRole === ROLE_KEYS.PLATFORM_MANAGER) {
+      const assignedCities = userContext.activeRoleAssignment.scopeIds || [];
+      const ownerCity = profile.contact?.city;
+      const ownsPropInCity = await PropertyModel.exists({
+        ownerId: profile.userId,
+        city: { $in: assignedCities },
+        isDeleted: { $ne: true },
+      });
+
+      if (!assignedCities.includes(ownerCity || '') && !ownsPropInCity) {
+        throw new Error('Access denied: Owner profile is outside your assigned city scope.');
+      }
+    }
+
+    const previousStatus = profile.verificationStatus;
+    profile.verificationStatus = newStatus;
+    await profile.save();
+
+    // Record immutable audit log entry
+    try {
+      await AuditLogModel.create({
+        actorId: new Types.ObjectId(userContext.internalUserId),
+        activeRole: userContext.activeRole,
+        action: `owner.kyc.${newStatus}`,
+        entityType: 'owner_profile',
+        entityId: profile._id.toString(),
+        scope: userContext.activeRoleAssignment.scopeType,
+        reason: reason || `Owner KYC transitioned to ${newStatus}`,
+        before: { verificationStatus: previousStatus },
+        after: { verificationStatus: newStatus },
+        occurredAt: new Date(),
+      });
+    } catch {
+      // Non-fatal if audit logging encounters transient database write issues
+    }
+
+    return sanitizeOwnerProfile(profile);
   }
 }

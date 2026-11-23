@@ -32,10 +32,25 @@ adminRouter.get(
   AdminUserController.listUsers
 );
 
+adminRouter.post(
+  '/users/sync-clerk',
+  AdminUserController.syncClerk
+);
+
 adminRouter.patch(
   '/users/:id/status',
   validate({ params: objectIdParamSchema, body: updateUserStatusSchema }),
   AdminUserController.updateStatus
+);
+
+adminRouter.post(
+  '/users/:id/roles',
+  AdminUserController.assignRole
+);
+
+adminRouter.delete(
+  '/users/:id/roles/:roleKey',
+  AdminUserController.removeRole
 );
 
 // Platform Manager Management Routes (SRS §4.2, §6.2, §7.3)

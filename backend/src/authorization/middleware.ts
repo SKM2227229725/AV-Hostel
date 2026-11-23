@@ -8,6 +8,7 @@ import {
   UserAccountInactiveError,
   UserNotProvisionedError,
 } from './service';
+import { UserService } from '../modules/users/services/user.service';
 import { evaluateAuthorization } from './evaluator';
 import { ResourceContext, ScopeType, RoleKey } from './types';
 
@@ -79,8 +80,19 @@ export async function loadUserContextMiddleware(
     }
 
     if (error instanceof UserNotProvisionedError) {
-      sendError(res, 'USER_NOT_PROVISIONED', error.message, 403);
-      return;
+      try {
+        await UserService.reconcileOrCreateUser(req.auth.userId, req.auth.claims);
+        const retryContext = await AuthorizationService.resolveUserAuthorizationContext(
+          req.auth.userId,
+          requestedRole ? requestedRole.trim() : undefined
+        );
+        req.userContext = retryContext;
+        next();
+        return;
+      } catch {
+        sendError(res, 'USER_NOT_PROVISIONED', error.message, 403);
+        return;
+      }
     }
 
     const requestId = req.id || (res.locals.requestId as string) || 'unknown';

@@ -1,0 +1,60 @@
+import React from 'react';
+
+export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
+  variant?: 'base' | 'tint' | 'highlight' | 'outline' | 'soft' | 'muted' | 'forest';
+  padding?: 'none' | 'sm' | 'md' | 'lg' | 'xl';
+  rounded?: 'sm' | 'md' | 'lg' | 'card' | 'cardSm' | 'pill' | 'frame';
+  border?: boolean;
+}
+
+export const Card: React.FC<CardProps> = ({
+  children,
+  variant = 'base',
+  padding = 'lg',
+  rounded = 'card',
+  border = true,
+  className = '',
+  ...rest
+}) => {
+  // Restrained radii per SRS §7.4 (no over-rounded cards)
+  const roundedClasses = {
+    sm: 'rounded-md',
+    md: 'rounded-lg',
+    lg: 'rounded-xl',
+    card: 'rounded-xl',
+    cardSm: 'rounded-lg',
+    pill: 'rounded-full',
+    frame: 'rounded-xl',
+  };
+
+  const paddingClasses = {
+    none: 'p-0',
+    sm: 'p-4',
+    md: 'p-5 sm:p-6',
+    lg: 'p-6 sm:p-7',
+    xl: 'p-7 sm:p-9',
+  };
+
+  // Brand Palette (§7.1)
+  const variantClasses = {
+    base: 'bg-[#FFFFFF] text-[#0B1F3A]',
+    tint: 'bg-[#F5F9FD] text-[#0B1F3A]',
+    highlight: 'bg-[#EAF3FB] text-[#0B1F3A]',
+    outline: 'bg-transparent text-[#0B1F3A]',
+    // Backward compatibility mappings:
+    soft: 'bg-[#F5F9FD] text-[#0B1F3A]',
+    muted: 'bg-[#EAF3FB] text-[#0B1F3A]',
+    forest: 'bg-[#0B1F3A] text-white',
+  };
+
+  const borderClass = border ? 'border border-[#D8E3EF]' : '';
+
+  return (
+    <div
+      className={`relative shadow-xs transition-shadow duration-150 ${roundedClasses[rounded]} ${paddingClasses[padding]} ${variantClasses[variant]} ${borderClass} ${className}`}
+      {...rest}
+    >
+      {children}
+    </div>
+  );
+};

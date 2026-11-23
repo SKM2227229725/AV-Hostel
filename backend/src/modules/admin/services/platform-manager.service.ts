@@ -61,6 +61,16 @@ export class InvalidOperationError extends Error {
   }
 }
 
+function normalizePermissionKey(key: string): string {
+  const aliases: Record<string, string> = {
+    'owner.kyc.review': 'owner.onboarding.manage',
+    'owner.kyc.view': 'owner.onboarding.view',
+    'support.ticket.manage': 'operations.complaint.manage',
+    'support.ticket.view': 'operations.complaint.view',
+  };
+  return aliases[key] || key;
+}
+
 export class PlatformManagerService {
   /**
    * Helper to fetch or create the system Platform Manager role document.
@@ -212,6 +222,7 @@ export class PlatformManagerService {
     // 1. Validate each permission grant proposal
     if (permissions && permissions.length > 0) {
       for (const p of permissions) {
+        p.permissionKey = normalizePermissionKey(p.permissionKey);
         const effect = p.effect || 'allow';
         const validation = PermissionResolutionService.validateGrant({
           permissionKey: p.permissionKey,
@@ -380,6 +391,7 @@ export class PlatformManagerService {
 
     if (dto.permissions && dto.permissions.length > 0) {
       for (const p of dto.permissions) {
+        p.permissionKey = normalizePermissionKey(p.permissionKey);
         const validation = PermissionResolutionService.validateGrant({
           permissionKey: p.permissionKey,
           roleKey: ROLE_KEYS.PLATFORM_MANAGER,

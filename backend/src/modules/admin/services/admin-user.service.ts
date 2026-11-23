@@ -1,7 +1,9 @@
 import { Types } from 'mongoose';
+import { createClerkClient } from '@clerk/express';
+import { config } from '../../../config';
 import { UserModel, IUser } from '../../../database/models/users/User';
-import { RoleModel, UserRoleAssignmentModel, IRole } from '../../../database/models/access-control';
-import { UserAuthorizationContext, RoleKey } from '../../../authorization/types';
+import { RoleModel, UserRoleAssignmentModel, PermissionGrantModel, IRole } from '../../../database/models/access-control';
+import { UserAuthorizationContext, RoleKey, ROLE_KEYS, SYSTEM_ROLES, ScopeType } from '../../../authorization/types';
 import { sanitizeUser } from '../../users/services/user.service';
 import { SanitizedUser } from '../../users/types';
 import { AdminUserListItem, PaginationInfo, UserRoleAssignmentSummary } from '../types';
@@ -30,11 +32,134 @@ function escapeRegex(text: string): string {
 
 export class AdminUserService {
   /**
+   * Synchronize all registered users from Clerk into MongoDB.
+   */
+  public static async syncClerkUsers(): Promise<{
+    totalClerkUsers: number;
+    createdCount: number;
+    updatedCount: number;
+  }> {
+    if (!config.clerkSecretKey) {
+      return { totalClerkUsers: 0, createdCount: 0, updatedCount: 0 };
+    }
+
+    try {
+      const clerk = createClerkClient({ secretKey: config.clerkSecretKey });
+      const clerkUsers = await clerk.users.getUserList({ limit: 100 });
+
+      let studentRole = await RoleModel.findOne({ key: ROLE_KEYS.STUDENT_TENANT });
+      if (!studentRole) {
+        studentRole = await RoleModel.create({
+          key: ROLE_KEYS.STUDENT_TENANT,
+          name: SYSTEM_ROLES.student_tenant.name,
+          description: SYSTEM_ROLES.student_tenant.description,
+          isSystemRole: true,
+        });
+      }
+
+      let createdCount = 0;
+      let updatedCount = 0;
+
+      for (const clerkUser of clerkUsers.data || []) {
+        const primaryEmail =
+          clerkUser.emailAddresses.find((e) => e.id === clerkUser.primaryEmailAddressId)
+            ?.emailAddress ||
+          clerkUser.emailAddresses[0]?.emailAddress ||
+          `${clerkUser.id}@clerk.local`;
+
+        const displayName =
+          [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(' ') ||
+          clerkUser.username ||
+          primaryEmail.split('@')[0] ||
+          'User';
+
+        const phone = clerkUser.phoneNumbers?.[0]?.phoneNumber || undefined;
+
+        let user = await UserModel.findOne({ clerkUserId: clerkUser.id });
+
+        if (!user) {
+          user = await UserModel.findOne({ email: primaryEmail.toLowerCase() });
+          if (user) {
+            user.clerkUserId = clerkUser.id;
+            user.displayName = displayName;
+            if (phone) user.phone = phone;
+            user.lastSeenAt = new Date(clerkUser.lastSignInAt || clerkUser.createdAt || Date.now());
+            await user.save();
+            updatedCount++;
+          } else {
+            user = await UserModel.create({
+              clerkUserId: clerkUser.id,
+              email: primaryEmail.toLowerCase(),
+              displayName,
+              phone,
+              status: 'active',
+              lastSeenAt: new Date(clerkUser.lastSignInAt || clerkUser.createdAt || Date.now()),
+              createdAt: new Date(clerkUser.createdAt || Date.now()),
+            });
+            createdCount++;
+          }
+        } else {
+          let changed = false;
+          if (user.email !== primaryEmail.toLowerCase()) {
+            user.email = primaryEmail.toLowerCase();
+            changed = true;
+          }
+          if (user.displayName !== displayName && displayName !== 'User') {
+            user.displayName = displayName;
+            changed = true;
+          }
+          if (phone && user.phone !== phone) {
+            user.phone = phone;
+            changed = true;
+          }
+          if (changed) {
+            await user.save();
+            updatedCount++;
+          }
+        }
+
+        const existingAssignment = await UserRoleAssignmentModel.findOne({
+          userId: user._id,
+          isActive: true,
+        });
+
+        if (!existingAssignment) {
+          await UserRoleAssignmentModel.create({
+            userId: user._id,
+            roleId: studentRole._id,
+            scopeType: 'own_record',
+            scopeIds: [],
+            isActive: true,
+          });
+        }
+      }
+
+      return {
+        totalClerkUsers: clerkUsers.data.length,
+        createdCount,
+        updatedCount,
+      };
+    } catch (err) {
+      console.error('[AdminUserService] Error during Clerk sync:', err);
+      return { totalClerkUsers: 0, createdCount: 0, updatedCount: 0 };
+    }
+  }
+
+  /**
    * Search and filter platform users with pagination and populated role assignments.
    */
   public static async listUsers(
     query: AdminUserQueryDto
   ): Promise<{ users: AdminUserListItem[]; pagination: PaginationInfo }> {
+    // Auto-sync Clerk users on default first page load
+    if (config.clerkSecretKey && (!query.page || query.page === 1) && !query.search) {
+      try {
+        await AdminUserService.syncClerkUsers();
+      } catch (err) {
+        console.error('[AdminUserService] Auto-sync skipped:', err);
+      }
+    }
+
     const page = query.page || 1;
     const limit = query.limit || 20;
     const skip = (page - 1) * limit;
@@ -176,5 +301,178 @@ export class AdminUserService {
     await targetUser.save();
 
     return sanitizeUser(targetUser);
+  }
+
+  /**
+   * Revoke/remove a specific role assignment from a user.
+   */
+  public static async removeRole(
+    targetUserId: string,
+    roleKeyOrAssignmentId: string,
+    adminContext: UserAuthorizationContext
+  ): Promise<AdminUserListItem> {
+    if (!Types.ObjectId.isValid(targetUserId)) {
+      throw new UserNotFoundError('Invalid user ID.');
+    }
+
+    const targetUser = await UserModel.findById(targetUserId);
+    if (!targetUser) {
+      throw new UserNotFoundError();
+    }
+
+    // Find assignment: either by assignment _id or by role key
+    let assignment = null;
+    if (Types.ObjectId.isValid(roleKeyOrAssignmentId)) {
+      assignment = await UserRoleAssignmentModel.findOne({
+        _id: roleKeyOrAssignmentId,
+        userId: targetUser._id,
+      });
+    }
+
+    if (!assignment) {
+      const role = await RoleModel.findOne({ key: roleKeyOrAssignmentId as any });
+      if (role) {
+        assignment = await UserRoleAssignmentModel.findOne({
+          userId: targetUser._id,
+          roleId: role._id,
+        });
+      }
+    }
+
+    if (!assignment) {
+      throw new Error(`Role assignment not found for user "${targetUser.displayName}".`);
+    }
+
+    // Resolve the role key
+    const roleDoc = await RoleModel.findById(assignment.roleId);
+    const roleKey = roleDoc ? (roleDoc as unknown as IRole).key : undefined;
+
+    // Self-lockout safeguard: Super Admin cannot revoke Super Admin role from themselves
+    if (
+      (targetUser._id.toString() === adminContext.internalUserId ||
+        targetUser.clerkUserId === adminContext.clerkUserId) &&
+      roleKey === ROLE_KEYS.SUPER_ADMIN
+    ) {
+      throw new Error('Self-lockout safeguard: Super Admin cannot revoke the Super Admin role from their own account.');
+    }
+
+    // Delete the assignment
+    await UserRoleAssignmentModel.deleteOne({ _id: assignment._id });
+
+    // If platform manager, clean up any associated permission grants
+    if (roleKey === ROLE_KEYS.PLATFORM_MANAGER) {
+      await PermissionGrantModel.deleteMany({ roleAssignmentId: assignment._id });
+    }
+
+    return AdminUserService.getUserWithRoles(targetUser._id.toString());
+  }
+
+  /**
+   * Assign a new role to a user.
+   */
+  public static async assignRole(
+    targetUserId: string,
+    roleKey: string,
+    scopeType?: ScopeType,
+    scopeIds: string[] = [],
+    adminContext?: UserAuthorizationContext
+  ): Promise<AdminUserListItem> {
+    if (!Types.ObjectId.isValid(targetUserId)) {
+      throw new UserNotFoundError('Invalid user ID.');
+    }
+
+    const targetUser = await UserModel.findById(targetUserId);
+    if (!targetUser) {
+      throw new UserNotFoundError();
+    }
+
+    let role = await RoleModel.findOne({ key: roleKey as any });
+    if (!role) {
+      // Create role if system role definition exists
+      const sysRole = SYSTEM_ROLES[roleKey as RoleKey];
+      if (sysRole) {
+        role = await RoleModel.create({
+          key: roleKey as any,
+          name: sysRole.name,
+          description: sysRole.description,
+          isSystemRole: true,
+        });
+      } else {
+        throw new Error(`Role "${roleKey}" does not exist in the system.`);
+      }
+    }
+
+    const roleTyped = role as unknown as IRole & { _id: Types.ObjectId };
+
+    // Default scope mapping
+    const defaultScope: ScopeType =
+      roleTyped.key === ROLE_KEYS.SUPER_ADMIN
+        ? 'platform_all'
+        : roleTyped.key === ROLE_KEYS.PLATFORM_MANAGER
+        ? 'assigned_city'
+        : roleTyped.key === ROLE_KEYS.HOSTEL_OWNER
+        ? 'owned_property'
+        : roleTyped.key === ROLE_KEYS.PROPERTY_MANAGER_WARDEN
+        ? 'assigned_property'
+        : 'own_record';
+
+    const effectiveScope = scopeType || defaultScope;
+
+    let assignment = await UserRoleAssignmentModel.findOne({
+      userId: targetUser._id,
+      roleId: roleTyped._id,
+    });
+
+    if (assignment) {
+      assignment.isActive = true;
+      assignment.scopeType = effectiveScope;
+      if (scopeIds.length > 0) {
+        assignment.scopeIds = scopeIds;
+      }
+      await assignment.save();
+    } else {
+      await UserRoleAssignmentModel.create({
+        userId: targetUser._id,
+        roleId: roleTyped._id,
+        scopeType: effectiveScope,
+        scopeIds,
+        isActive: true,
+        assignedBy: adminContext?.internalUserId ? new Types.ObjectId(adminContext.internalUserId) : undefined,
+      });
+    }
+
+    return AdminUserService.getUserWithRoles(targetUser._id.toString());
+  }
+
+  /**
+   * Helper to fetch single user with full role assignments.
+   */
+  public static async getUserWithRoles(userId: string): Promise<AdminUserListItem> {
+    const user = await UserModel.findById(userId);
+    if (!user) throw new UserNotFoundError();
+
+    const assignments = await UserRoleAssignmentModel.find({
+      userId: user._id,
+      isActive: true,
+    }).populate<{ roleId: IRole }>('roleId');
+
+    const formattedAssignments = assignments
+      .filter((a) => a.roleId)
+      .map((a) => {
+        const role = a.roleId as IRole;
+        return {
+          id: a._id.toString(),
+          roleKey: role.key,
+          roleName: role.name,
+          scopeType: a.scopeType,
+          scopeIds: a.scopeIds || [],
+          isActive: a.isActive,
+        };
+      });
+
+    return {
+      ...sanitizeUser(user),
+      roleAssignments: formattedAssignments,
+    };
   }
 }
