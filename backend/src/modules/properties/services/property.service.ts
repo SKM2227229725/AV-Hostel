@@ -1,4 +1,5 @@
 import { Types } from 'mongoose';
+import { config } from '../../../config';
 import {
   PropertyModel,
   IProperty,
@@ -91,14 +92,21 @@ export function sanitizeProperty(doc: IProperty): SanitizedProperty {
     description: doc.description || undefined,
     rules: doc.rules || [],
     amenities: doc.amenities || [],
-    media: (doc.media || []).map((m) => ({
-      id: m._id ? m._id.toString() : undefined,
-      assetId: m.assetId,
-      category: m.category,
-      caption: m.caption,
-      isCover: m.isCover,
-      uploadedAt: m.uploadedAt,
-    })),
+    media: (doc.media || []).map((m) => {
+      const cloudName = config.cloudinaryCloudName || 'rbxeal7i';
+      const fullUrl = m.assetId.startsWith('http')
+        ? m.assetId
+        : `https://res.cloudinary.com/${cloudName}/image/upload/${m.assetId}`;
+      return {
+        id: m._id ? m._id.toString() : undefined,
+        assetId: m.assetId,
+        url: fullUrl,
+        category: m.category,
+        caption: m.caption,
+        isCover: m.isCover,
+        uploadedAt: m.uploadedAt,
+      };
+    }),
     status: doc.status,
     verificationStatus: doc.verificationStatus,
     submittedAt: doc.submittedAt,

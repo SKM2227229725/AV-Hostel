@@ -16,6 +16,7 @@ import {
 } from '../../../types/marketplace';
 import { Card } from '../../../design-system/Card';
 import { Button } from '../../../design-system/Button';
+import { getMediaUrl } from '../../../lib/media';
 
 export default function PropertyDetailPage() {
   const params = useParams();
@@ -364,7 +365,7 @@ export default function PropertyDetailPage() {
                 {activeImage?.assetId ? (
                   /* eslint-disable-next-line @next/next/no-img-element */
                   <img
-                    src={activeImage.assetId}
+                    src={getMediaUrl(activeImage.assetId)}
                     alt={activeImage.caption || property.name}
                     className="w-full h-full object-cover"
                   />
@@ -393,7 +394,7 @@ export default function PropertyDetailPage() {
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={img.assetId}
+                        src={getMediaUrl(img.assetId)}
                         alt={img.caption || `View ${idx + 1}`}
                         className="w-full h-full object-cover"
                       />

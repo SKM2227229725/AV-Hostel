@@ -1,4 +1,5 @@
 import { Types } from 'mongoose';
+import { config } from '../../../config';
 import { PropertyModel, IProperty } from '../../../database/models/properties/Property';
 import { BuildingModel } from '../../../database/models/inventory/Building';
 import { FloorModel } from '../../../database/models/inventory/Floor';
@@ -143,12 +144,19 @@ export class MarketplaceService {
       // Exclude private KYC documents; strictly expose public images only
       const publicImages = (p.media || [])
         .filter((m) => m.category === 'image')
-        .map((m) => ({
-          id: m._id ? m._id.toString() : undefined,
-          assetId: m.assetId,
-          caption: m.caption,
-          isCover: m.isCover,
-        }));
+        .map((m) => {
+          const cloudName = config.cloudinaryCloudName || 'rbxeal7i';
+          const fullUrl = m.assetId.startsWith('http')
+            ? m.assetId
+            : `https://res.cloudinary.com/${cloudName}/image/upload/${m.assetId}`;
+          return {
+            id: m._id ? m._id.toString() : undefined,
+            assetId: fullUrl,
+            url: fullUrl,
+            caption: m.caption,
+            isCover: m.isCover,
+          };
+        });
 
       return {
         id: p._id.toString(),
@@ -231,12 +239,19 @@ export class MarketplaceService {
     // Public images only (documents are strictly excluded)
     const publicImages = (property.media || [])
       .filter((m) => m.category === 'image')
-      .map((m) => ({
-        id: m._id ? m._id.toString() : undefined,
-        assetId: m.assetId,
-        caption: m.caption,
-        isCover: m.isCover,
-      }));
+      .map((m) => {
+        const cloudName = config.cloudinaryCloudName || 'rbxeal7i';
+        const fullUrl = m.assetId.startsWith('http')
+          ? m.assetId
+          : `https://res.cloudinary.com/${cloudName}/image/upload/${m.assetId}`;
+        return {
+          id: m._id ? m._id.toString() : undefined,
+          assetId: fullUrl,
+          url: fullUrl,
+          caption: m.caption,
+          isCover: m.isCover,
+        };
+      });
 
     // Group beds by room
     const roomConfigs: MarketplaceRoomDetail[] = rooms.map((room) => {

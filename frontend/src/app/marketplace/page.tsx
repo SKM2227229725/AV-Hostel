@@ -15,6 +15,7 @@ import { PropertyType, GenderCategory } from '../../types/property';
 import { Card } from '../../design-system/Card';
 import { Badge } from '../../design-system/Badge';
 import { Button } from '../../design-system/Button';
+import { getMediaUrl } from '../../lib/media';
 
 export default function MarketplacePage() {
   const { isSignedIn, getToken } = useAuth();
@@ -419,7 +420,7 @@ export default function MarketplacePage() {
                       {coverImg?.assetId ? (
                         /* eslint-disable-next-line @next/next/no-img-element */
                         <img
-                          src={coverImg.assetId}
+                          src={getMediaUrl(coverImg.assetId)}
                           alt={prop.name}
                           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-103"
                           loading="lazy"

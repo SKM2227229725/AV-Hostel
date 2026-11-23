@@ -8,6 +8,7 @@ import { Button } from '../../design-system/Button';
 import { marketplaceApi } from '../../lib/marketplace-api';
 import { formatMinorUnitsToInr } from '../../lib/format';
 import { MarketplacePropertyCard } from '../../types/marketplace';
+import { getMediaUrl } from '../../lib/media';
 
 function formatPropertyType(type?: string): string {
   switch (type) {
@@ -158,7 +159,7 @@ export const PropertiesSection: React.FC = () => {
                       {coverImg?.assetId ? (
                         /* eslint-disable-next-line @next/next/no-img-element */
                         <img
-                          src={coverImg.assetId}
+                          src={getMediaUrl(coverImg.assetId)}
                           alt={prop.name}
                           loading="lazy"
                           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-103"
