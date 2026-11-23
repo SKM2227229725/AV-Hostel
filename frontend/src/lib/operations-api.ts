@@ -4,7 +4,7 @@
  * Strictly conforms to SRS v1.1 §4.5, §4.6, §4.7, §7.6.
  */
 
-import { apiFetch, API_BASE_URL, ApiError } from './api-client';
+import { apiFetch, apiFetchEnvelope, API_BASE_URL, ApiError } from './api-client';
 import {
   SanitizedComplaint,
   CreateComplaintPayload,
@@ -337,13 +337,25 @@ export const operationsApi = {
       if (options.city) params.append('city', options.city);
 
       const qs = params.toString() ? `?${params.toString()}` : '';
-      return apiFetch<{ queue: any[]; pagination: { page: number; limit: number; total: number; totalPages: number } }>(
+      const envelope = await apiFetchEnvelope<any[]>(
         `/api/v1/operations/verifications${qs}`,
         {
           token,
           activeRole,
         }
       );
+      const queue = Array.isArray(envelope.data)
+        ? envelope.data
+        : (envelope.data as any)?.queue || [];
+      return {
+        queue,
+        pagination: envelope.meta?.pagination || {
+          page: options.page || 1,
+          limit: options.limit || 20,
+          total: queue.length,
+          totalPages: 1,
+        },
+      };
     },
 
     /**

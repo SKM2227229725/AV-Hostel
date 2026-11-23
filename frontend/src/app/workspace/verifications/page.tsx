@@ -60,7 +60,8 @@ export default function PropertyVerificationsPage() {
         },
         activeRoleKey || undefined
       );
-      setQueue(res.queue || []);
+      const queueItems = Array.isArray(res) ? res : (res?.queue || []);
+      setQueue(queueItems);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load property verification queue.');
     } finally {
