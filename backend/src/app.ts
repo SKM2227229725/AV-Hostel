@@ -13,13 +13,40 @@ import { apiRouter } from './routes';
 export const app: Application = express();
 
 // Security and utility middleware
-app.use(helmet());
+// 1. CORS middleware registered first so all preflight (OPTIONS) and cross-origin requests are handled immediately
+const corsOptions: cors.CorsOptions = {
+  origin: (requestOrigin, callback) => {
+    // Allow non-browser requests (e.g. curl, server-to-server, health check probes)
+    if (!requestOrigin) {
+      return callback(null, true);
+    }
+    const normalized = requestOrigin.replace(/\/+$/, '');
+    if (config.allowedOrigins.includes(normalized)) {
+      return callback(null, true);
+    }
+    // Reject unknown origin by returning false (standard CORS rejection without 500 server crash)
+    return callback(null, false);
+  },
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+    'X-Request-Id',
+    'X-Active-Role',
+    'X-Idempotency-Key',
+  ],
+  exposedHeaders: ['X-Request-Id'],
+  credentials: true,
+  optionsSuccessStatus: 204,
+  maxAge: 86400,
+};
+
+app.use(cors(corsOptions));
+
+// 2. Helmet security headers with explicit cross-origin resource policy
 app.use(
-  cors({
-    origin: config.frontendUrl,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'X-Active-Role'],
-    credentials: true,
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
   })
 );
 
