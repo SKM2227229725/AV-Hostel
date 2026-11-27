@@ -40,8 +40,8 @@ jobs:
         env:
           NODE_ENV: test
           MONGODB_URI: mongodb://127.0.0.1:27017/av-hostel-test
-          CLERK_SECRET_KEY: test_clerk_secret_key
-          CLERK_PUBLISHABLE_KEY: test_clerk_publishable_key
+          CLERK_SECRET_KEY: ""
+          CLERK_PUBLISHABLE_KEY: ""
           CLOUDINARY_CLOUD_NAME: test-cloud
           CLOUDINARY_API_KEY: 123456789012345
           CLOUDINARY_API_SECRET: secret_test_key_abcdef123456789
