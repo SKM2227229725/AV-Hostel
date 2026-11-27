@@ -14,7 +14,19 @@ jobs:
     name: Verify Quality Gates
     uses: ./.github/workflows/ci.yml
 
-  deploy-backend:
+  deploy-render-backend:
+    name: Deploy Backend (Render)
+    needs: [verify]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render Deploy Hook
+        if: ${{ env.RENDER_DEPLOY_HOOK_URL != '' }}
+        run: |
+          curl -fsSL -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+
+  deploy-backend-vercel:
     name: Deploy Backend (Vercel)
     needs: [verify]
     runs-on: ubuntu-latest
