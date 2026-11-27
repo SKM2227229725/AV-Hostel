@@ -51,9 +51,9 @@ export interface PublicUrlOptions {
  * Resolve Cloudinary credentials from config or custom overrides
  */
 function resolveCredentials(override?: Partial<CloudinaryCredentials>): CloudinaryCredentials {
-  const cloudName = override?.cloudName || config.cloudinaryCloudName;
-  const apiKey = override?.apiKey || config.cloudinaryApiKey;
-  const apiSecret = override?.apiSecret || config.cloudinaryApiSecret;
+  const cloudName = override?.cloudName !== undefined ? override.cloudName : config.cloudinaryCloudName;
+  const apiKey = override?.apiKey !== undefined ? override.apiKey : config.cloudinaryApiKey;
+  const apiSecret = override?.apiSecret !== undefined ? override.apiSecret : config.cloudinaryApiSecret;
 
   if (!cloudName || !apiKey || !apiSecret) {
     throw new Error(

@@ -292,7 +292,11 @@ describe('Current User, Workspace & Profile APIs (Task 1.2)', () => {
       const app = createTestApp('clerk_user_unregistered');
 
       const originalGetProfile = UserService.getUserProfile;
+      const originalReconcile = UserService.reconcileOrCreateUser;
       UserService.getUserProfile = async () => {
+        throw new UserNotProvisionedError();
+      };
+      UserService.reconcileOrCreateUser = async () => {
         throw new UserNotProvisionedError();
       };
 
@@ -308,6 +312,7 @@ describe('Current User, Workspace & Profile APIs (Task 1.2)', () => {
       } finally {
         server.close();
         UserService.getUserProfile = originalGetProfile;
+        UserService.reconcileOrCreateUser = originalReconcile;
       }
     });
 

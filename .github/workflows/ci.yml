@@ -1,0 +1,90 @@
+name: CI Pipeline
+
+on:
+  push:
+    branches: [main, master, "develop*"]
+  pull_request:
+    branches: [main, master]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-ci:
+    name: Backend CI (Test & Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: TypeScript Typecheck
+        run: npm run typecheck
+
+      - name: Run Test Suite
+        run: npm test
+        env:
+          NODE_ENV: test
+          MONGODB_URI: mongodb://127.0.0.1:27017/av-hostel-test
+          CLERK_SECRET_KEY: test_clerk_secret_key
+          CLERK_PUBLISHABLE_KEY: test_clerk_publishable_key
+          CLOUDINARY_CLOUD_NAME: test-cloud
+          CLOUDINARY_API_KEY: 123456789012345
+          CLOUDINARY_API_SECRET: secret_test_key_abcdef123456789
+
+      - name: Build Backend (TypeScript compilation)
+        run: npm run build
+
+  frontend-ci:
+    name: Frontend CI (Lint, Test & Build)
+    runs-on: ubuntu-latest
+    needs: []
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Dependencies (Backend tsx required for frontend test runner)
+        run: |
+          npm ci
+          (cd ../backend && npm ci)
+
+      - name: ESLint Check
+        run: npm run lint
+
+      - name: TypeScript Typecheck
+        run: npm run typecheck
+
+      - name: Run Frontend Tests
+        run: npm test
+
+      - name: Build Next.js Frontend
+        run: npm run build
+        env:
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_Y2xlcmsuYXYtaG9zdGVsLnRlc3Qk
+          NEXT_PUBLIC_API_URL: http://localhost:5001/api/v1
+          NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME: blnwhawg
