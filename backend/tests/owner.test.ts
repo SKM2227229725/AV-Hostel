@@ -1,6 +1,7 @@
+
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import express, { Request, Response } from 'express';
+import express from 'express';
 import { ownerRouter } from '../src/modules/owners/routes/owner.routes';
 import {
   OwnerProfileService,
@@ -41,7 +42,9 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
   const ownerUserId = '507f1f77bcf86cd799439011';
   const ownerClerkId = 'clerk_owner_123';
 
-  function createOwnerContext(overrides?: Partial<UserAuthorizationContext>): UserAuthorizationContext {
+  function createOwnerContext(
+    overrides?: Partial<UserAuthorizationContext>
+  ): UserAuthorizationContext {
     return {
       internalUserId: ownerUserId,
       clerkUserId: ownerClerkId,
@@ -72,7 +75,7 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
 
   describe('1. Authentication & Role Enforcement (SRS §2.1, §4.4, §5.1)', () => {
     it('should reject unauthenticated requests with HTTP 401 across all owner endpoints', async () => {
-      const app = createTestApp(); // No auth
+      const app = createTestApp();
       const server = app.listen(0);
       await new Promise((resolve) => server.once('listening', resolve));
       const port = (server.address() as any).port;
@@ -89,10 +92,18 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
           const res = await fetch(`http://127.0.0.1:${port}${ep.path}`, {
             method: ep.method,
             headers: { 'Content-Type': 'application/json' },
-            body: ep.method !== 'GET' ? JSON.stringify({ businessName: 'Test' }) : undefined,
+            body:
+              ep.method !== 'GET'
+                ? JSON.stringify({ businessName: 'Test' })
+                : undefined,
           });
 
-          assert.strictEqual(res.status, 401, `Endpoint ${ep.method} ${ep.path} must require authentication`);
+          assert.strictEqual(
+            res.status,
+            401,
+            `Endpoint ${ep.method} ${ep.path} must require authentication`
+          );
+
           const body = (await res.json()) as any;
           assert.strictEqual(body.error?.code, 'UNAUTHORIZED');
         }
@@ -101,7 +112,9 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
       }
     });
 
-    it('should reject non-Owner roles (e.g. Student / Tenant) with HTTP 403 FORBIDDEN', async () => {
+    // Students can access their own Owner application.
+    // They must not receive an Owner role until KYC approval.
+    it('should allow authenticated Student / Tenant to access their own Owner application endpoint', async () => {
       const studentContext: UserAuthorizationContext = {
         internalUserId: 'student_123',
         clerkUserId: 'clerk_student_123',
@@ -120,31 +133,61 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
         explicitGrants: new Map(),
       };
 
-      const app = createTestApp({ userId: 'clerk_student_123', userContext: studentContext });
+      const app = createTestApp({
+        userId: 'clerk_student_123',
+        userContext: studentContext,
+      });
+
+      const originalGetProfile = OwnerProfileService.getProfile;
+
+      OwnerProfileService.getProfile = async (userId) => {
+        assert.strictEqual(userId, 'student_123');
+        throw new OwnerProfileNotFoundError();
+      };
+
       const server = app.listen(0);
       await new Promise((resolve) => server.once('listening', resolve));
       const port = (server.address() as any).port;
 
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/owner/profile`);
-        assert.strictEqual(res.status, 403);
+        const res = await fetch(
+          `http://127.0.0.1:${port}/api/v1/owner/profile`
+        );
+
+        assert.strictEqual(res.status, 404);
+
         const body = (await res.json()) as any;
-        assert.strictEqual(body.error?.code, 'FORBIDDEN');
+        assert.strictEqual(
+          body.error?.code,
+          'OWNER_PROFILE_NOT_FOUND'
+        );
       } finally {
         server.close();
+        OwnerProfileService.getProfile = originalGetProfile;
       }
     });
 
     it('should reject suspended Owner accounts with HTTP 403 USER_INACTIVE', async () => {
-      const suspendedOwner = createOwnerContext({ userStatus: 'suspended' });
-      const app = createTestApp({ userId: ownerClerkId, userContext: suspendedOwner });
+      const suspendedOwner = createOwnerContext({
+        userStatus: 'suspended',
+      });
+
+      const app = createTestApp({
+        userId: ownerClerkId,
+        userContext: suspendedOwner,
+      });
+
       const server = app.listen(0);
       await new Promise((resolve) => server.once('listening', resolve));
       const port = (server.address() as any).port;
 
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/owner/profile`);
+        const res = await fetch(
+          `http://127.0.0.1:${port}/api/v1/owner/profile`
+        );
+
         assert.strictEqual(res.status, 403);
+
         const body = (await res.json()) as any;
         assert.strictEqual(body.error?.code, 'USER_INACTIVE');
       } finally {
@@ -156,11 +199,16 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
   describe('2. Owner Profile Retrieval: GET /api/v1/owner/profile (SRS §4.4, §7.4, §9)', () => {
     it('should retrieve authenticated Owner profile and onboarding state successfully', async () => {
       const ownerCtx = createOwnerContext();
-      const app = createTestApp({ userId: ownerClerkId, userContext: ownerCtx });
+      const app = createTestApp({
+        userId: ownerClerkId,
+        userContext: ownerCtx,
+      });
 
       const originalGetProfile = OwnerProfileService.getProfile;
+
       OwnerProfileService.getProfile = async (userId) => {
         assert.strictEqual(userId, ownerUserId);
+
         return {
           id: 'profile_db_123',
           userId: ownerUserId,
@@ -198,16 +246,26 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
       const port = (server.address() as any).port;
 
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/owner/profile`);
+        const res = await fetch(
+          `http://127.0.0.1:${port}/api/v1/owner/profile`
+        );
+
         assert.strictEqual(res.status, 200);
+
         const body = (await res.json()) as any;
 
         assert.strictEqual(body.success, true);
-        assert.strictEqual(body.data.businessName, 'Comfort Living Stays');
+        assert.strictEqual(
+          body.data.businessName,
+          'Comfort Living Stays'
+        );
         assert.strictEqual(body.data.userId, ownerUserId);
         assert.strictEqual(body.data.verificationStatus, 'pending');
         assert.strictEqual(body.data.documentRefs.length, 1);
-        assert.strictEqual(body.data.onboardingState.hasDocuments, true);
+        assert.strictEqual(
+          body.data.onboardingState.hasDocuments,
+          true
+        );
       } finally {
         server.close();
         OwnerProfileService.getProfile = originalGetProfile;
@@ -216,9 +274,13 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
 
     it('should return HTTP 404 OWNER_PROFILE_NOT_FOUND when profile is not yet initialized', async () => {
       const ownerCtx = createOwnerContext();
-      const app = createTestApp({ userId: ownerClerkId, userContext: ownerCtx });
+      const app = createTestApp({
+        userId: ownerClerkId,
+        userContext: ownerCtx,
+      });
 
       const originalGetProfile = OwnerProfileService.getProfile;
+
       OwnerProfileService.getProfile = async () => {
         throw new OwnerProfileNotFoundError();
       };
@@ -228,10 +290,17 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
       const port = (server.address() as any).port;
 
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/owner/profile`);
+        const res = await fetch(
+          `http://127.0.0.1:${port}/api/v1/owner/profile`
+        );
+
         assert.strictEqual(res.status, 404);
+
         const body = (await res.json()) as any;
-        assert.strictEqual(body.error?.code, 'OWNER_PROFILE_NOT_FOUND');
+        assert.strictEqual(
+          body.error?.code,
+          'OWNER_PROFILE_NOT_FOUND'
+        );
       } finally {
         server.close();
         OwnerProfileService.getProfile = originalGetProfile;
@@ -242,12 +311,20 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
   describe('3. Owner Profile Initialization: POST /api/v1/owner/profile (SRS §4.4, §7.4, §9)', () => {
     it('should initialize Owner profile with verificationStatus "pending" and valid documentRefs', async () => {
       const ownerCtx = createOwnerContext();
-      const app = createTestApp({ userId: ownerClerkId, userContext: ownerCtx });
+      const app = createTestApp({
+        userId: ownerClerkId,
+        userContext: ownerCtx,
+      });
 
       const originalInitProfile = OwnerProfileService.initializeProfile;
+
       OwnerProfileService.initializeProfile = async (userId, dto, ctx) => {
         assert.strictEqual(userId, ownerUserId);
-        assert.strictEqual(dto.businessName, 'Sunrise Hostels Pvt Ltd');
+        assert.strictEqual(
+          dto.businessName,
+          'Sunrise Hostels Pvt Ltd'
+        );
+
         return {
           id: 'new_profile_id',
           userId: ownerUserId,
@@ -265,7 +342,9 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
           onboardingState: {
             profileExists: true,
             profileComplete: true,
-            hasDocuments: Boolean(dto.documentRefs && dto.documentRefs.length > 0),
+            hasDocuments: Boolean(
+              dto.documentRefs && dto.documentRefs.length > 0
+            ),
             verificationStatus: 'pending',
             isVerified: false,
           },
@@ -295,18 +374,32 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
           ],
         };
 
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/owner/profile`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
+        const res = await fetch(
+          `http://127.0.0.1:${port}/api/v1/owner/profile`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          }
+        );
 
         assert.strictEqual(res.status, 201);
+
         const body = (await res.json()) as any;
+
         assert.strictEqual(body.success, true);
-        assert.strictEqual(body.data.profile.businessName, 'Sunrise Hostels Pvt Ltd');
-        assert.strictEqual(body.data.profile.verificationStatus, 'pending');
-        assert.strictEqual(body.data.profile.documentRefs[0].assetId, 'doc_asset_abc');
+        assert.strictEqual(
+          body.data.profile.businessName,
+          'Sunrise Hostels Pvt Ltd'
+        );
+        assert.strictEqual(
+          body.data.profile.verificationStatus,
+          'pending'
+        );
+        assert.strictEqual(
+          body.data.profile.documentRefs[0].assetId,
+          'doc_asset_abc'
+        );
       } finally {
         server.close();
         OwnerProfileService.initializeProfile = originalInitProfile;
@@ -315,9 +408,13 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
 
     it('Duplicate Profile Prevention: should reject initialization when profile already exists with HTTP 409', async () => {
       const ownerCtx = createOwnerContext();
-      const app = createTestApp({ userId: ownerClerkId, userContext: ownerCtx });
+      const app = createTestApp({
+        userId: ownerClerkId,
+        userContext: ownerCtx,
+      });
 
       const originalInitProfile = OwnerProfileService.initializeProfile;
+
       OwnerProfileService.initializeProfile = async () => {
         throw new OwnerProfileAlreadyExistsError();
       };
@@ -327,15 +424,22 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
       const port = (server.address() as any).port;
 
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/owner/profile`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ businessName: 'Another Stays' }),
-        });
+        const res = await fetch(
+          `http://127.0.0.1:${port}/api/v1/owner/profile`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ businessName: 'Another Stays' }),
+          }
+        );
 
         assert.strictEqual(res.status, 409);
+
         const body = (await res.json()) as any;
-        assert.strictEqual(body.error?.code, 'OWNER_PROFILE_EXISTS');
+        assert.strictEqual(
+          body.error?.code,
+          'OWNER_PROFILE_EXISTS'
+        );
       } finally {
         server.close();
         OwnerProfileService.initializeProfile = originalInitProfile;
@@ -344,26 +448,36 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
 
     it('Mass Assignment Safeguard: should reject client-supplied userId or verificationStatus with HTTP 400', async () => {
       const ownerCtx = createOwnerContext();
-      const app = createTestApp({ userId: ownerClerkId, userContext: ownerCtx });
+      const app = createTestApp({
+        userId: ownerClerkId,
+        userContext: ownerCtx,
+      });
+
       const server = app.listen(0);
       await new Promise((resolve) => server.once('listening', resolve));
       const port = (server.address() as any).port;
 
       try {
-        // Attempting to inject verificationStatus: 'verified' or a foreign userId
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/owner/profile`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            businessName: 'Hacker Stays',
-            userId: '609b1f77bcf86cd799439999',
-            verificationStatus: 'verified',
-          }),
-        });
+        const res = await fetch(
+          `http://127.0.0.1:${port}/api/v1/owner/profile`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              businessName: 'Hacker Stays',
+              userId: '609b1f77bcf86cd799439999',
+              verificationStatus: 'verified',
+            }),
+          }
+        );
 
         assert.strictEqual(res.status, 400);
+
         const body = (await res.json()) as any;
-        assert.strictEqual(body.error?.code, 'VALIDATION_ERROR');
+        assert.strictEqual(
+          body.error?.code,
+          'VALIDATION_ERROR'
+        );
       } finally {
         server.close();
       }
@@ -371,21 +485,32 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
 
     it('Validation: should reject businessName shorter than 2 characters with HTTP 400', async () => {
       const ownerCtx = createOwnerContext();
-      const app = createTestApp({ userId: ownerClerkId, userContext: ownerCtx });
+      const app = createTestApp({
+        userId: ownerClerkId,
+        userContext: ownerCtx,
+      });
+
       const server = app.listen(0);
       await new Promise((resolve) => server.once('listening', resolve));
       const port = (server.address() as any).port;
 
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/owner/profile`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ businessName: 'A' }),
-        });
+        const res = await fetch(
+          `http://127.0.0.1:${port}/api/v1/owner/profile`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ businessName: 'A' }),
+          }
+        );
 
         assert.strictEqual(res.status, 400);
+
         const body = (await res.json()) as any;
-        assert.strictEqual(body.error?.code, 'VALIDATION_ERROR');
+        assert.strictEqual(
+          body.error?.code,
+          'VALIDATION_ERROR'
+        );
       } finally {
         server.close();
       }
@@ -395,11 +520,16 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
   describe('4. Owner Profile Update: PATCH /api/v1/owner/profile (SRS §4.4, §7.4, §9)', () => {
     it('should update permitted fields (businessName, contact, documentRefs) successfully', async () => {
       const ownerCtx = createOwnerContext();
-      const app = createTestApp({ userId: ownerClerkId, userContext: ownerCtx });
+      const app = createTestApp({
+        userId: ownerClerkId,
+        userContext: ownerCtx,
+      });
 
       const originalUpdateProfile = OwnerProfileService.updateProfile;
+
       OwnerProfileService.updateProfile = async (userId, dto) => {
         assert.strictEqual(userId, ownerUserId);
+
         return {
           id: 'profile_db_123',
           userId: ownerUserId,
@@ -426,19 +556,26 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
       const port = (server.address() as any).port;
 
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/owner/profile`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            businessName: 'Updated Stays Name',
-            contact: { city: 'Mysuru' },
-          }),
-        });
+        const res = await fetch(
+          `http://127.0.0.1:${port}/api/v1/owner/profile`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              businessName: 'Updated Stays Name',
+              contact: { city: 'Mysuru' },
+            }),
+          }
+        );
 
         assert.strictEqual(res.status, 200);
+
         const body = (await res.json()) as any;
         assert.strictEqual(body.success, true);
-        assert.strictEqual(body.data.profile.businessName, 'Updated Stays Name');
+        assert.strictEqual(
+          body.data.profile.businessName,
+          'Updated Stays Name'
+        );
       } finally {
         server.close();
         OwnerProfileService.updateProfile = originalUpdateProfile;
@@ -447,21 +584,32 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
 
     it('should reject empty update request (no fields provided) with HTTP 400', async () => {
       const ownerCtx = createOwnerContext();
-      const app = createTestApp({ userId: ownerClerkId, userContext: ownerCtx });
+      const app = createTestApp({
+        userId: ownerClerkId,
+        userContext: ownerCtx,
+      });
+
       const server = app.listen(0);
       await new Promise((resolve) => server.once('listening', resolve));
       const port = (server.address() as any).port;
 
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/owner/profile`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({}),
-        });
+        const res = await fetch(
+          `http://127.0.0.1:${port}/api/v1/owner/profile`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({}),
+          }
+        );
 
         assert.strictEqual(res.status, 400);
+
         const body = (await res.json()) as any;
-        assert.strictEqual(body.error?.code, 'VALIDATION_ERROR');
+        assert.strictEqual(
+          body.error?.code,
+          'VALIDATION_ERROR'
+        );
       } finally {
         server.close();
       }
@@ -469,23 +617,34 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
 
     it('Mass Assignment Safeguard: should reject attempt to update verificationStatus via PATCH with HTTP 400', async () => {
       const ownerCtx = createOwnerContext();
-      const app = createTestApp({ userId: ownerClerkId, userContext: ownerCtx });
+      const app = createTestApp({
+        userId: ownerClerkId,
+        userContext: ownerCtx,
+      });
+
       const server = app.listen(0);
       await new Promise((resolve) => server.once('listening', resolve));
       const port = (server.address() as any).port;
 
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/owner/profile`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            verificationStatus: 'verified',
-          }),
-        });
+        const res = await fetch(
+          `http://127.0.0.1:${port}/api/v1/owner/profile`,
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              verificationStatus: 'verified',
+            }),
+          }
+        );
 
         assert.strictEqual(res.status, 400);
+
         const body = (await res.json()) as any;
-        assert.strictEqual(body.error?.code, 'VALIDATION_ERROR');
+        assert.strictEqual(
+          body.error?.code,
+          'VALIDATION_ERROR'
+        );
       } finally {
         server.close();
       }
@@ -495,11 +654,16 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
   describe('5. Onboarding Status Endpoint: GET /api/v1/owner/onboarding/status (SRS §4.4, §7.4)', () => {
     it('should return accurate onboarding progress and document presence indicator', async () => {
       const ownerCtx = createOwnerContext();
-      const app = createTestApp({ userId: ownerClerkId, userContext: ownerCtx });
+      const app = createTestApp({
+        userId: ownerClerkId,
+        userContext: ownerCtx,
+      });
 
       const originalStatus = OwnerProfileService.getOnboardingStatus;
+
       OwnerProfileService.getOnboardingStatus = async (userId) => {
         assert.strictEqual(userId, ownerUserId);
+
         return {
           profileExists: true,
           profileComplete: true,
@@ -514,15 +678,22 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
       const port = (server.address() as any).port;
 
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/owner/onboarding/status`);
+        const res = await fetch(
+          `http://127.0.0.1:${port}/api/v1/owner/onboarding/status`
+        );
+
         assert.strictEqual(res.status, 200);
+
         const body = (await res.json()) as any;
 
         assert.strictEqual(body.success, true);
         assert.strictEqual(body.data.profileExists, true);
         assert.strictEqual(body.data.profileComplete, true);
         assert.strictEqual(body.data.hasDocuments, true);
-        assert.strictEqual(body.data.verificationStatus, 'pending');
+        assert.strictEqual(
+          body.data.verificationStatus,
+          'pending'
+        );
         assert.strictEqual(body.data.isVerified, false);
       } finally {
         server.close();
@@ -532,9 +703,13 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
 
     it('should return uninitialized status when Owner profile does not yet exist', async () => {
       const ownerCtx = createOwnerContext();
-      const app = createTestApp({ userId: ownerClerkId, userContext: ownerCtx });
+      const app = createTestApp({
+        userId: ownerClerkId,
+        userContext: ownerCtx,
+      });
 
       const originalStatus = OwnerProfileService.getOnboardingStatus;
+
       OwnerProfileService.getOnboardingStatus = async () => {
         return {
           profileExists: false,
@@ -550,13 +725,20 @@ describe('Hostel Owner Profile & Onboarding Foundation (Task 2.1)', () => {
       const port = (server.address() as any).port;
 
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/api/v1/owner/onboarding/status`);
+        const res = await fetch(
+          `http://127.0.0.1:${port}/api/v1/owner/onboarding/status`
+        );
+
         assert.strictEqual(res.status, 200);
+
         const body = (await res.json()) as any;
 
         assert.strictEqual(body.success, true);
         assert.strictEqual(body.data.profileExists, false);
-        assert.strictEqual(body.data.verificationStatus, 'uninitialized');
+        assert.strictEqual(
+          body.data.verificationStatus,
+          'uninitialized'
+        );
       } finally {
         server.close();
         OwnerProfileService.getOnboardingStatus = originalStatus;
