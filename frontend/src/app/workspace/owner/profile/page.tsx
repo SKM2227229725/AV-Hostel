@@ -1,3 +1,4 @@
+
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
@@ -13,6 +14,7 @@ import {
   OnboardingStateSummary,
   OwnerDocumentRef,
 } from '../../../../types/owner';
+import { ROLE_KEYS } from '../../../../types/auth';
 import { Card } from '../../../../design-system/Card';
 import { Badge } from '../../../../design-system/Badge';
 import { Button } from '../../../../design-system/Button';
@@ -20,16 +22,24 @@ import { Button } from '../../../../design-system/Button';
 export default function OwnerProfilePage() {
   const { getToken } = useAuth();
   const { activeRoleKey } = useWorkspace();
-  const { isOwner } = usePermissions();
+  const { isOwner, isStudent } = usePermissions();
+
+  const canAccessOwnerApplication = isOwner || isStudent;
+
+  const requestRole = isOwner
+    ? ROLE_KEYS.HOSTEL_OWNER
+    : ROLE_KEYS.STUDENT_TENANT;
 
   const [profile, setProfile] = useState<SanitizedOwnerProfile | null>(null);
-  const [onboarding, setOnboarding] = useState<OnboardingStateSummary | null>(null);
+  const [onboarding, setOnboarding] =
+    useState<OnboardingStateSummary | null>(null);
+
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  // Form State
+  // Business form state
   const [businessName, setBusinessName] = useState('');
   const [phone, setPhone] = useState('');
   const [alternatePhone, setAlternatePhone] = useState('');
@@ -39,7 +49,7 @@ export default function OwnerProfilePage() {
   const [stateName, setStateName] = useState('');
   const [pincode, setPincode] = useState('');
 
-  // Document attachment state
+  // Document state
   const [isAddingDoc, setIsAddingDoc] = useState(false);
   const [newAssetId, setNewAssetId] = useState('');
   const [newDocType, setNewDocType] = useState('Business Registration');
@@ -51,15 +61,19 @@ export default function OwnerProfilePage() {
 
     try {
       const token = await getToken();
-      if (!token) throw new Error('Authentication session token is required.');
+
+      if (!token) {
+        throw new Error('Authentication session token is required.');
+      }
 
       const [profData, onbData] = await Promise.allSettled([
-        ownerApi.getProfile(token),
-        ownerApi.getOnboardingStatus(token),
+        ownerApi.getProfile(token, requestRole),
+        ownerApi.getOnboardingStatus(token, requestRole),
       ]);
 
       if (profData.status === 'fulfilled') {
         const p = profData.value;
+
         setProfile(p);
         setBusinessName(p.businessName || '');
         setPhone(p.contact?.phone || '');
@@ -69,48 +83,42 @@ export default function OwnerProfilePage() {
         setCity(p.contact?.city || '');
         setStateName(p.contact?.state || '');
         setPincode(p.contact?.pincode || '');
+      } else if (
+        profData.reason instanceof ApiError &&
+        profData.reason.code === 'OWNER_PROFILE_NOT_FOUND'
+      ) {
+        setProfile(null);
       } else {
-        if (
-          profData.reason instanceof ApiError &&
-          profData.reason.code === 'OWNER_PROFILE_NOT_FOUND'
-        ) {
-          setProfile(null);
-        } else {
-          setError(
-            profData.reason instanceof Error
-              ? profData.reason.message
-              : 'Failed to load owner profile.'
-          );
-        }
+        setError(
+          profData.reason instanceof Error
+            ? profData.reason.message
+            : 'Failed to load owner profile.'
+        );
       }
 
       if (onbData.status === 'fulfilled') {
         setOnboarding(onbData.value);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error loading profile.');
+      setError(
+        err instanceof Error ? err.message : 'Error loading profile.'
+      );
     } finally {
       setIsLoading(false);
     }
-  }, [getToken]);
+  }, [getToken, requestRole]);
 
   useEffect(() => {
-    let ignore = false;
-    queueMicrotask(() => {
-      if (ignore) return;
-      if (isOwner) {
-        void loadProfile();
-      } else {
-        setIsLoading(false);
-      }
-    });
-    return () => {
-      ignore = true;
-    };
-  }, [isOwner, loadProfile]);
+    if (canAccessOwnerApplication) {
+      void loadProfile();
+    } else {
+      setIsLoading(false);
+    }
+  }, [canAccessOwnerApplication, loadProfile]);
 
   const handleSubmitProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+
     if (!businessName.trim() || businessName.trim().length < 2) {
       setError('Business name must be at least 2 characters long.');
       return;
@@ -122,7 +130,10 @@ export default function OwnerProfilePage() {
 
     try {
       const token = await getToken();
-      if (!token) throw new Error('Authentication session required.');
+
+      if (!token) {
+        throw new Error('Authentication session required.');
+      }
 
       const contactPayload = {
         phone: phone.trim() || undefined,
@@ -135,28 +146,43 @@ export default function OwnerProfilePage() {
       };
 
       if (!profile) {
-        // Initialize Profile
-        const res = await ownerApi.initializeProfile(token, {
-          businessName: businessName.trim(),
-          contact: contactPayload,
-        });
+        const res = await ownerApi.initializeProfile(
+          token,
+          {
+            businessName: businessName.trim(),
+            contact: contactPayload,
+          },
+          requestRole
+        );
+
         setProfile(res.profile);
-        setSuccessMessage('Owner profile initialized successfully.');
+        setSuccessMessage('Owner application submitted successfully.');
       } else {
-        // Update Profile
-        const res = await ownerApi.updateProfile(token, {
-          businessName: businessName.trim(),
-          contact: contactPayload,
-        });
+        const res = await ownerApi.updateProfile(
+          token,
+          {
+            businessName: businessName.trim(),
+            contact: contactPayload,
+          },
+          requestRole
+        );
+
         setProfile(res.profile);
-        setSuccessMessage('Owner profile updated successfully.');
+        setSuccessMessage('Owner application updated successfully.');
       }
 
-      // Refresh onboarding state
-      const onb = await ownerApi.getOnboardingStatus(token);
+      const onb = await ownerApi.getOnboardingStatus(
+        token,
+        requestRole
+      );
+
       setOnboarding(onb);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save owner profile.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to save owner application.'
+      );
     } finally {
       setIsSaving(false);
     }
@@ -164,6 +190,7 @@ export default function OwnerProfilePage() {
 
   const handleAddDocument = async (e: React.FormEvent) => {
     e.preventDefault();
+
     if (!newAssetId.trim()) {
       setError('Asset ID / Cloudinary reference is required.');
       return;
@@ -171,38 +198,50 @@ export default function OwnerProfilePage() {
 
     setIsSaving(true);
     setError(null);
+    setSuccessMessage(null);
+
     try {
       const token = await getToken();
-      if (!token) throw new Error('Authentication session required.');
 
-      const existingDocs = profile?.documentRefs || [];
-      const updatedDocs = [
-        ...existingDocs.map((d) => ({
-          assetId: d.assetId,
-          documentType: d.documentType,
-          originalFilename: d.originalFilename,
-        })),
+      if (!token) {
+        throw new Error('Authentication session required.');
+      }
+
+      // Send only the new document reference.
+      // The backend service appends it to existing references.
+      const res = await ownerApi.updateProfile(
+        token,
         {
-          assetId: newAssetId.trim(),
-          documentType: newDocType.trim(),
-          originalFilename: newFilename.trim() || undefined,
+          documentRefs: [
+            {
+              assetId: newAssetId.trim(),
+              documentType: newDocType.trim(),
+              originalFilename: newFilename.trim() || undefined,
+            },
+          ],
         },
-      ];
-
-      const res = await ownerApi.updateProfile(token, {
-        documentRefs: updatedDocs,
-      });
+        requestRole
+      );
 
       setProfile(res.profile);
       setIsAddingDoc(false);
       setNewAssetId('');
       setNewFilename('');
-      setSuccessMessage('KYC Document reference attached successfully.');
 
-      const onb = await ownerApi.getOnboardingStatus(token);
+      setSuccessMessage('KYC document reference attached successfully.');
+
+      const onb = await ownerApi.getOnboardingStatus(
+        token,
+        requestRole
+      );
+
       setOnboarding(onb);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to attach KYC document.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to attach KYC document.'
+      );
     } finally {
       setIsSaving(false);
     }
@@ -212,47 +251,58 @@ export default function OwnerProfilePage() {
     switch (status) {
       case 'verified':
         return <Badge variant="forest">Verified Owner</Badge>;
+
       case 'pending':
-      case 'unverified':
         return <Badge variant="lime">Pending Verification</Badge>;
+
       case 'rejected':
         return (
           <span className="text-xs px-3 py-1 rounded-full uppercase tracking-wider font-semibold bg-rose-100 text-rose-800 border border-rose-300">
             Rejected
           </span>
         );
+
+      case 'unverified':
+        return <Badge variant="neutral">Not Verified</Badge>;
+
       default:
-        return <Badge variant="neutral">Setup Required</Badge>;
+        return <Badge variant="neutral">Application Not Submitted</Badge>;
     }
   };
 
   return (
     <AppShell>
       <div className="space-y-8 max-w-5xl">
-        {/* Header Section */}
+
+        {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <div className="inline-flex items-center gap-2 mb-2">
               <Badge variant="lime" dot>
-                Owner Portal
+                {isOwner ? 'Owner Portal' : 'Owner Application'}
               </Badge>
+
               <span className="text-xs text-[#5A7184] font-mono">
-                Role: {activeRoleKey || 'hostel_owner'}
+                Role: {activeRoleKey || 'student_tenant'}
               </span>
             </div>
+
             <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0B1F3A] tracking-tight">
               Hostel Owner Profile & KYC
             </h1>
+
             <p className="mt-1 text-xs sm:text-sm text-[#20344D]">
-              Manage business credentials, official contact details, and compliance documents.
+              {isOwner
+                ? 'Manage your business credentials and compliance documents.'
+                : 'Submit your hostel owner application for platform verification.'}
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          {isOwner && (
             <Button href="/workspace/properties" variant="secondary" size="sm">
               View Properties
             </Button>
-          </div>
+          )}
         </div>
 
         {/* Alerts */}
@@ -262,8 +312,12 @@ export default function OwnerProfilePage() {
               <strong className="font-bold">Error: </strong>
               <span>{error}</span>
             </div>
-            <button onClick={() => setError(null)} className="text-rose-500 hover:text-rose-700 font-bold ml-3">
-              ✕
+
+            <button
+              onClick={() => setError(null)}
+              className="text-rose-500 hover:text-rose-700 font-bold ml-3"
+            >
+              ×
             </button>
           </div>
         )}
@@ -274,36 +328,62 @@ export default function OwnerProfilePage() {
               <strong className="font-bold">Success: </strong>
               <span>{successMessage}</span>
             </div>
-            <button onClick={() => setSuccessMessage(null)} className="text-emerald-500 hover:text-emerald-700 font-bold ml-3">
-              ✕
+
+            <button
+              onClick={() => setSuccessMessage(null)}
+              className="text-emerald-500 hover:text-emerald-700 font-bold ml-3"
+            >
+              ×
             </button>
           </div>
         )}
 
-        {!isOwner && !isLoading && (
+        {/* Loading */}
+        {isLoading && (
+          <Card variant="base" padding="lg">
+            <p className="text-sm text-center text-[#5A7184]">
+              Loading owner application...
+            </p>
+          </Card>
+        )}
+
+        {/* Unauthorized roles */}
+        {!canAccessOwnerApplication && !isLoading && (
           <Card variant="base" padding="lg">
             <div className="text-center py-8">
-              <h3 className="text-base font-bold text-[#0B1F3A]">Access Restricted</h3>
+              <h3 className="text-base font-bold text-[#0B1F3A]">
+                Access Restricted
+              </h3>
+
               <p className="text-xs text-[#5A7184] mt-1">
-                You must switch to an active Hostel Owner workspace to view this page.
+                This page is available to Student applicants and approved Hostel Owners.
               </p>
             </div>
           </Card>
         )}
 
-        {isOwner && (
+        {/* Student application and Owner profile */}
+        {canAccessOwnerApplication && !isLoading && (
           <>
-            {/* Onboarding State & Verification Summary Card */}
+            {/* Verification summary */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+
               <Card variant="soft" padding="md" rounded="card" className="space-y-3">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A7184]">
                   Verification Status
                 </span>
+
                 <div className="pt-1">
-                  {getStatusBadge(onboarding?.verificationStatus || profile?.verificationStatus)}
+                  {getStatusBadge(
+                    onboarding?.verificationStatus ||
+                    profile?.verificationStatus
+                  )}
                 </div>
+
                 <p className="text-xs text-[#20344D]">
-                  Platform Managers review owner profiles during property verification.
+                  {isOwner
+                    ? 'Your Owner verification status.'
+                    : 'Your application will be reviewed by the platform administration team.'}
                 </p>
               </Card>
 
@@ -311,19 +391,23 @@ export default function OwnerProfilePage() {
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A7184]">
                   Profile Completeness
                 </span>
-                <div className="flex items-center gap-2 pt-1">
+
+                <div className="pt-1">
                   <span
                     className={`text-lg font-extrabold ${
-                      onboarding?.profileComplete ? 'text-[#1769AA]' : 'text-amber-600'
+                      onboarding?.profileComplete
+                        ? 'text-[#1769AA]'
+                        : 'text-amber-600'
                     }`}
                   >
                     {onboarding?.profileComplete ? 'Complete' : 'Incomplete'}
                   </span>
                 </div>
+
                 <p className="text-xs text-[#20344D]">
                   {onboarding?.profileComplete
                     ? 'Business profile meets initialization requirements.'
-                    : 'Please fill in your registered business name.'}
+                    : 'Please provide your registered business name.'}
                 </p>
               </Card>
 
@@ -331,44 +415,84 @@ export default function OwnerProfilePage() {
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#5A7184]">
                   KYC Documents Attached
                 </span>
+
                 <div className="pt-1">
                   <span className="text-2xl font-black text-[#1769AA]">
                     {profile?.documentRefs?.length || 0}
                   </span>
-                  <span className="text-xs text-[#5A7184] ml-1.5">documents</span>
+
+                  <span className="text-xs text-[#5A7184] ml-1.5">
+                    documents
+                  </span>
                 </div>
+
                 <p className="text-xs text-[#20344D]">
                   {profile?.documentRefs?.length
-                    ? 'Compliance files on record.'
-                    : 'Upload identity / commercial certificates below.'}
+                    ? 'Compliance references on record.'
+                    : 'Attach your identity and business documents.'}
                 </p>
               </Card>
             </div>
 
-            {/* Profile & Business Details Form */}
+            {/* Pending application notice */}
+            {!isOwner && profile?.verificationStatus === 'pending' && (
+              <Card variant="soft" padding="md" rounded="card">
+                <div className="space-y-1">
+                  <h3 className="font-bold text-sm text-[#0B1F3A]">
+                    Application Under Review
+                  </h3>
+
+                  <p className="text-xs text-[#5A7184]">
+                    Your application has been submitted. Owner permissions will
+                    be activated only after administrator verification.
+                  </p>
+                </div>
+              </Card>
+            )}
+
+            {/* Rejected application notice */}
+            {profile?.verificationStatus === 'rejected' && (
+              <Card variant="base" padding="md" rounded="card">
+                <h3 className="font-bold text-sm text-rose-700">
+                  Application Rejected
+                </h3>
+
+                <p className="text-xs text-[#5A7184] mt-1">
+                  Please review your business details and contact the
+                  administration team for clarification before updating your
+                  application.
+                </p>
+              </Card>
+            )}
+
+            {/* Business details */}
             <Card variant="base" padding="lg" rounded="card" className="space-y-6">
               <div className="flex items-center justify-between border-b border-[#D8E3EF] pb-4">
                 <div>
                   <h2 className="text-base font-bold text-[#0B1F3A]">
                     Commercial Business & Contact Details
                   </h2>
+
                   <p className="text-xs text-[#5A7184] mt-0.5">
-                    Information displayed on official rent agreements and verified receipts.
+                    Provide your registered business and contact information.
                   </p>
                 </div>
+
                 {profile && (
                   <span className="text-[11px] text-[#5A7184] font-mono">
-                    Owner ID: {profile.id.substring(0, 8)}...
+                    Profile ID: {profile.id.substring(0, 8)}...
                   </span>
                 )}
               </div>
 
               <form onSubmit={handleSubmitProfile} className="space-y-5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-bold text-[#0B1F3A] mb-1.5">
                       Registered Business / Enterprise Name <span className="text-rose-500">*</span>
                     </label>
+
                     <input
                       type="text"
                       required
@@ -385,6 +509,7 @@ export default function OwnerProfilePage() {
                     <label className="block text-xs font-bold text-[#0B1F3A] mb-1.5">
                       Business Phone Number
                     </label>
+
                     <input
                       type="tel"
                       value={phone}
@@ -398,6 +523,7 @@ export default function OwnerProfilePage() {
                     <label className="block text-xs font-bold text-[#0B1F3A] mb-1.5">
                       Alternate / Manager Contact
                     </label>
+
                     <input
                       type="tel"
                       value={alternatePhone}
@@ -411,11 +537,12 @@ export default function OwnerProfilePage() {
                     <label className="block text-xs font-bold text-[#0B1F3A] mb-1.5">
                       Business Email Address
                     </label>
+
                     <input
                       type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="contact@balajihostel.in"
+                      placeholder="contact@example.com"
                       className="w-full text-sm px-4 py-2.5 rounded-xl border border-[#D8E3EF] bg-[#F5F9FD] focus:bg-white focus:outline-none focus:border-[#1769AA] text-[#0B1F3A]"
                     />
                   </div>
@@ -424,6 +551,7 @@ export default function OwnerProfilePage() {
                     <label className="block text-xs font-bold text-[#0B1F3A] mb-1.5">
                       Postal Code / PIN
                     </label>
+
                     <input
                       type="text"
                       value={pincode}
@@ -437,12 +565,13 @@ export default function OwnerProfilePage() {
                     <label className="block text-xs font-bold text-[#0B1F3A] mb-1.5">
                       Registered Business Address
                     </label>
+
                     <input
                       type="text"
                       maxLength={300}
                       value={address}
                       onChange={(e) => setAddress(e.target.value)}
-                      placeholder="Door No, Street Name, Cross, Landmark"
+                      placeholder="Door No, Street Name, Landmark"
                       className="w-full text-sm px-4 py-2.5 rounded-xl border border-[#D8E3EF] bg-[#F5F9FD] focus:bg-white focus:outline-none focus:border-[#1769AA] text-[#0B1F3A]"
                     />
                   </div>
@@ -451,6 +580,7 @@ export default function OwnerProfilePage() {
                     <label className="block text-xs font-bold text-[#0B1F3A] mb-1.5">
                       City
                     </label>
+
                     <input
                       type="text"
                       maxLength={100}
@@ -465,12 +595,13 @@ export default function OwnerProfilePage() {
                     <label className="block text-xs font-bold text-[#0B1F3A] mb-1.5">
                       State
                     </label>
+
                     <input
                       type="text"
                       maxLength={100}
                       value={stateName}
                       onChange={(e) => setStateName(e.target.value)}
-                      placeholder="Karnataka"
+                      placeholder="Uttar Pradesh"
                       className="w-full text-sm px-4 py-2.5 rounded-xl border border-[#D8E3EF] bg-[#F5F9FD] focus:bg-white focus:outline-none focus:border-[#1769AA] text-[#0B1F3A]"
                     />
                   </div>
@@ -478,23 +609,29 @@ export default function OwnerProfilePage() {
 
                 <div className="flex justify-end gap-3 pt-3">
                   <Button type="submit" variant="primary" disabled={isSaving}>
-                    {isSaving ? 'Saving...' : profile ? 'Save Changes' : 'Initialize Owner Profile'}
+                    {isSaving
+                      ? 'Saving...'
+                      : profile
+                        ? 'Save Changes'
+                        : 'Submit Owner Application'}
                   </Button>
                 </div>
               </form>
             </Card>
 
-            {/* KYC Compliance Document References Section */}
+            {/* KYC documents */}
             <Card variant="base" padding="lg" rounded="card" className="space-y-5">
               <div className="flex items-center justify-between border-b border-[#D8E3EF] pb-4">
                 <div>
                   <h2 className="text-base font-bold text-[#0B1F3A]">
                     KYC & Compliance Documents
                   </h2>
+
                   <p className="text-xs text-[#5A7184] mt-0.5">
-                    Official business ownership certificates and identification documents.
+                    Business ownership certificates and identification documents.
                   </p>
                 </div>
+
                 {!isAddingDoc && (
                   <Button
                     type="button"
@@ -507,7 +644,6 @@ export default function OwnerProfilePage() {
                 )}
               </div>
 
-              {/* Add Document Inline Form */}
               {isAddingDoc && (
                 <form
                   onSubmit={handleAddDocument}
@@ -518,10 +654,12 @@ export default function OwnerProfilePage() {
                   </h3>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+
                     <div>
                       <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
-                        Document Type <span className="text-rose-500">*</span>
+                        Document Type
                       </label>
+
                       <select
                         value={newDocType}
                         onChange={(e) => setNewDocType(e.target.value)}
@@ -538,14 +676,15 @@ export default function OwnerProfilePage() {
 
                     <div>
                       <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
-                        Asset ID / Cloudinary Ref <span className="text-rose-500">*</span>
+                        Asset ID / Cloudinary Ref
                       </label>
+
                       <input
                         type="text"
                         required
                         value={newAssetId}
                         onChange={(e) => setNewAssetId(e.target.value)}
-                        placeholder="e.g. kyc_docs/trade_lic_2026"
+                        placeholder="e.g. kyc_docs/trade_license"
                         className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A]"
                       />
                     </div>
@@ -554,11 +693,12 @@ export default function OwnerProfilePage() {
                       <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
                         Original Filename
                       </label>
+
                       <input
                         type="text"
                         value={newFilename}
                         onChange={(e) => setNewFilename(e.target.value)}
-                        placeholder="e.g. license_certificate.pdf"
+                        placeholder="license_certificate.pdf"
                         className="w-full text-xs px-3 py-2 rounded-xl border border-[#D8E3EF] bg-white text-[#0B1F3A]"
                       />
                     </div>
@@ -572,6 +712,7 @@ export default function OwnerProfilePage() {
                     >
                       Cancel
                     </button>
+
                     <Button type="submit" variant="primary" size="sm" disabled={isSaving}>
                       {isSaving ? 'Attaching...' : 'Attach Reference'}
                     </Button>
@@ -579,7 +720,6 @@ export default function OwnerProfilePage() {
                 </form>
               )}
 
-              {/* Documents List */}
               {profile?.documentRefs && profile.documentRefs.length > 0 ? (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
@@ -591,23 +731,29 @@ export default function OwnerProfilePage() {
                         <th className="py-2.5 px-3">Uploaded</th>
                       </tr>
                     </thead>
+
                     <tbody className="divide-y divide-[#D8E3EF]/60">
-                      {profile.documentRefs.map((doc: OwnerDocumentRef, idx: number) => (
-                        <tr key={idx} className="hover:bg-[#F5F9FD]">
-                          <td className="py-2.5 px-3 font-bold text-[#0B1F3A]">
-                            {doc.documentType}
-                          </td>
-                          <td className="py-2.5 px-3 font-mono text-[#20344D]">
-                            {doc.assetId}
-                          </td>
-                          <td className="py-2.5 px-3 text-[#5A7184]">
-                            {doc.originalFilename || '—'}
-                          </td>
-                          <td className="py-2.5 px-3 text-[#5A7184]">
-                            {formatDate(doc.uploadedAt)}
-                          </td>
-                        </tr>
-                      ))}
+                      {profile.documentRefs.map(
+                        (doc: OwnerDocumentRef, idx: number) => (
+                          <tr key={idx} className="hover:bg-[#F5F9FD]">
+                            <td className="py-2.5 px-3 font-bold text-[#0B1F3A]">
+                              {doc.documentType}
+                            </td>
+
+                            <td className="py-2.5 px-3 font-mono text-[#20344D]">
+                              {doc.assetId}
+                            </td>
+
+                            <td className="py-2.5 px-3 text-[#5A7184]">
+                              {doc.originalFilename || '—'}
+                            </td>
+
+                            <td className="py-2.5 px-3 text-[#5A7184]">
+                              {formatDate(doc.uploadedAt)}
+                            </td>
+                          </tr>
+                        )
+                      )}
                     </tbody>
                   </table>
                 </div>

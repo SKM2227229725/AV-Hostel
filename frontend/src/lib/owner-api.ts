@@ -1,3 +1,4 @@
+
 /**
  * AV-Hostel Owner Profile & KYC API Service
  * Aligned with backend /api/v1/owner endpoints (SRS §4.4, §7.4).
@@ -15,7 +16,7 @@ import { ROLE_KEYS } from '../types/auth';
 export const ownerApi = {
   /**
    * GET /api/v1/owner/profile
-   * Retrieve current Owner's profile and onboarding state.
+   * Retrieve current Owner's profile.
    */
   async getProfile(
     token: string,
@@ -30,12 +31,13 @@ export const ownerApi = {
 
   /**
    * POST /api/v1/owner/profile
-   * Initialize Owner profile for authenticated user.
+   * Submit Owner application.
+   * Student role is used because applicants do not have Owner permissions yet.
    */
   async initializeProfile(
     token: string,
     payload: CreateOwnerProfilePayload,
-    activeRole: string = ROLE_KEYS.HOSTEL_OWNER
+    activeRole: string = ROLE_KEYS.STUDENT_TENANT
   ): Promise<{ message: string; profile: SanitizedOwnerProfile }> {
     return apiFetch<{ message: string; profile: SanitizedOwnerProfile }>('/api/v1/owner/profile', {
       method: 'POST',
@@ -47,7 +49,7 @@ export const ownerApi = {
 
   /**
    * PATCH /api/v1/owner/profile
-   * Update permitted fields of the authenticated Owner's profile.
+   * Update profile for an approved Owner.
    */
   async updateProfile(
     token: string,
@@ -64,11 +66,12 @@ export const ownerApi = {
 
   /**
    * GET /api/v1/owner/onboarding/status
-   * Retrieve Owner onboarding completeness and verification status.
+   * Retrieve application status.
+   * Available to authenticated Student applicants.
    */
   async getOnboardingStatus(
     token: string,
-    activeRole: string = ROLE_KEYS.HOSTEL_OWNER
+    activeRole: string = ROLE_KEYS.STUDENT_TENANT
   ): Promise<OnboardingStateSummary> {
     return apiFetch<OnboardingStateSummary>('/api/v1/owner/onboarding/status', {
       method: 'GET',
@@ -79,20 +82,22 @@ export const ownerApi = {
 
   /**
    * GET /api/v1/owner/onboarding/queue
-   * List owners in onboarding and KYC review queue (SRS §4.2, §4.3).
+   * List applications for Admin / Platform Manager review.
    */
   async listOnboardingQueue(
     token: string,
     options: { status?: string; search?: string; page?: number; limit?: number } = {},
-    activeRole: string = 'platform_manager'
+    activeRole: string = ROLE_KEYS.PLATFORM_MANAGER
   ): Promise<{ items: any[]; pagination: { page: number; limit: number; total: number; totalPages: number } }> {
     const params = new URLSearchParams();
+
     if (options.status) params.append('status', options.status);
     if (options.search) params.append('search', options.search);
     if (options.page) params.append('page', options.page.toString());
     if (options.limit) params.append('limit', options.limit.toString());
 
     const qs = params.toString() ? `?${params.toString()}` : '';
+
     return apiFetch<{ items: any[]; pagination: { page: number; limit: number; total: number; totalPages: number } }>(
       `/api/v1/owner/onboarding/queue${qs}`,
       {
@@ -105,13 +110,13 @@ export const ownerApi = {
 
   /**
    * POST /api/v1/owner/onboarding/:ownerProfileId/review
-   * Issue authoritative decision on owner KYC.
+   * Admin / Platform Manager KYC decision.
    */
   async reviewOwnerKyc(
     token: string,
     ownerProfileId: string,
     payload: { status: 'verified' | 'rejected' | 'pending'; reason?: string },
-    activeRole: string = 'platform_manager'
+    activeRole: string = ROLE_KEYS.PLATFORM_MANAGER
   ): Promise<{ message: string; profile: SanitizedOwnerProfile }> {
     return apiFetch<{ message: string; profile: SanitizedOwnerProfile }>(
       `/api/v1/owner/onboarding/${ownerProfileId}/review`,
